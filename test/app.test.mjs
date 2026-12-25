@@ -208,3 +208,10 @@ test('a new talk, and what the checker catches', async () => {
   assert.ok(await p.evaluate(() => sastrugi.preview.frames[0].paper.shadowRoot.querySelector('image[href^="blob:"]')), 'the logo shows');
   fine(p); await p.context().close();
 });
+
+test('a broken first download is tried again, and the wait is shown', async () => {
+  let broke = 0; const p = await open({}, (ctx) => ctx.route(/web_compiler.*wasm/, (r) => (broke++ ? r.continue() : r.abort('connectionreset'))));
+  await p.getByText('Try the example').click(); await settled(p);
+  assert.equal(broke, 2); assert.equal(await p.evaluate(() => sastrugi.deck.pages.length), 14);
+  fine(p); await p.context().close();
+});

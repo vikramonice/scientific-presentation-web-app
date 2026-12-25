@@ -17,14 +17,37 @@ const cache = new Map(); // source -> {svg, metas, errors}
 let compiler, renderer, job = 0, want = { seq: 0, focus: 0, visible: [] }, deck = null, edits = 0;
 const base = self.name; // the page passes its own address, so the app works from any folder
 
+/** Downloads a file, trying again when the connection breaks or goes silent. */
+async function get(path, tell) {
+  for (let n = 0; ; n++) {
+    const stop = new AbortController(); let quiet;
+    const alive = () => { clearTimeout(quiet); quiet = setTimeout(() => stop.abort(), 20000); };
+    try {
+      alive();
+      const r = await fetch(new URL(path, base), { signal: stop.signal });
+      if (!r.ok) throw new Error(`${path.split('/').pop()} answered ${r.status}`);
+      const parts = []; let size = 0, told = 0;
+      for (const reader = r.body.getReader(); ;) {
+        const { done, value } = await reader.read(); if (done) break;
+        alive(); parts.push(value); size += value.length;
+        if (tell && size - told > 1e6) post({ t: 'loading', mb: Math.round((told = size) / 1e6) });
+      }
+      return new Uint8Array(await new Blob(parts).arrayBuffer());
+    } catch (e) {
+      if (n === 3) throw new Error('the download did not finish. Check the connection and open the app again.', { cause: e });
+      await new Promise((ok) => setTimeout(ok, 1000 * 2 ** n));
+    } finally { clearTimeout(quiet); }
+  }
+}
+
 const ready = (async () => {
   const t0 = performance.now();
-  const fontList = fetch(new URL('fonts/fonts.json', base)).then((r) => r.json())
-    .then((l) => Promise.all(l.map((f) => fetch(new URL(`fonts/${f}`, base)).then((r) => r.arrayBuffer()))));
-  await Promise.all([init({ module_or_path: compilerWasm }), initRenderer({ module_or_path: rendererWasm })]);
+  const fontList = get('fonts/fonts.json').then((b) => JSON.parse(new TextDecoder().decode(b))).then((l) => Promise.all(l.map((f) => get(`fonts/${f}`))));
+  const big = [get(compilerWasm, true), get(rendererWasm)];
+  await Promise.all([big[0].then((b) => init({ module_or_path: b })), big[1].then((b) => initRenderer({ module_or_path: b })), fontList]);
   const b = new TypstCompilerBuilder();
   b.set_dummy_access_model();
-  for (const f of await fontList) await b.add_raw_font(new Uint8Array(f));
+  for (const f of await fontList) await b.add_raw_font(f);
   compiler = await b.build();
   renderer = await new TypstRendererBuilder().build();
   compiler.add_source('/lib.typ', lib);

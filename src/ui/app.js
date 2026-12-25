@@ -31,8 +31,9 @@ imager.onmessage = ({ data: m }) => ON[m.t]?.(m);
 const waiting = new Map(); // edit number -> time it was typed
 
 const ON = {
-  ready: (m) => { S.ready = m.ms; status(); },
-  dead: (m) => toast(`The slide compiler could not start: ${m.text}`, { ms: 0, level: 'error' }),
+  loading: (m) => { if (navigator.serviceWorker?.controller) return; S.loading = m.mb; status(); }, // later visits read it from the device
+  ready: (m) => { S.ready = m.ms; S.loading = 0; status(); keepOffline(); },
+  dead: (m) => { S.loading = 0; status(); toast(`The slide compiler could not start: ${m.text}`, { ms: 0, level: 'error' }); },
   failed: (m) => { release(m.seq); console.error(m.stack); toast(`Something went wrong while reading the talk: ${m.text}`, { level: 'error' }); },
   deck(m) {
     if (m.seq < (S.deck?.seq ?? 0)) return;
@@ -404,8 +405,8 @@ const shell = h('div.shell', {}, h('header.top', {}, talkBtn, stateEl, h('span.g
 function show(v) { S.view = v; shell.dataset.view = v; nav.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === v)); if (v === 'slides') preview.setFocus(preview.focus); }
 const busy = (t) => { S.busy = t; status(); };
 function status() {
-  const s = S.busy ? S.busy : S.saveError ? 'Not saved' : S.store?.waiting && !navigator.onLine ? 'Saved here, sent when online' : S.dirty ? 'Saving' : S.path ? 'Saved' : '';
-  stateEl.textContent = s; stateEl.classList.toggle('bad', !!S.saveError); stateEl.title = [S.saveError, S.lastMs && `Last slide update: ${Math.round(S.lastMs)} ms`, S.ready && `Compiler started in ${S.ready} ms`].filter(Boolean).join('\n');
+  const s = S.loading && S.path ? `Getting ready, ${S.loading} of 28 MB, first time only` : S.busy ? S.busy : S.saveError ? 'Not saved' : S.store?.waiting && !navigator.onLine ? 'Saved here, sent when online' : S.dirty ? 'Saving' : S.path ? 'Saved' : '';
+  stateEl.textContent = s; stateEl.classList.toggle('bad', !!S.saveError); stateEl.classList.toggle('wait', !!S.loading); stateEl.title = [S.saveError, S.lastMs && `Last slide update: ${Math.round(S.lastMs)} ms`, S.ready && `Compiler started in ${S.ready} ms`].filter(Boolean).join('\n');
 }
 function top() {
   const d = S.deck; talkBtn.replaceChildren(h('b', {}, S.path ? stem(S.path) : 'Open a talk'), h('small', {}, S.store?.label ?? ''));
@@ -442,7 +443,9 @@ timeEl.hidden = verBtn.hidden = true; setTab('slides'); show('write');
   start();
 })();
 
-if (!framed && 'serviceWorker' in navigator && import.meta.env.PROD) {
+// Starts once the compiler is here, so a first visit does not download it twice at the same time.
+function keepOffline() {
+  if (framed || !('serviceWorker' in navigator) || !import.meta.env.PROD) return;
   navigator.serviceWorker.register('./sw.js').then((r) => r?.addEventListener('updatefound', () => { const w = r.installing; w?.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) toast('A new version of the app is ready.', { ms: 0, action: 'Restart', run: async () => { await save(); location.reload(); } }); }); }));
   navigator.storage?.persist?.();
 }

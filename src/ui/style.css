@@ -165,7 +165,7 @@ dialog p{margin:0}
   .keys{display:flex;gap:6px;padding:6px 10px;border-top:1px solid var(--line);overflow-x:auto}
   .keys button{min-height:42px;flex:1}
   .top{gap:6px;padding:6px 8px}.top button{padding:5px 9px;min-height:40px}.top .round{width:40px}
-  .top .name{padding-left:4px}.state{display:none}.state.bad{display:inline}
+  .top .name{padding-left:4px}.state{display:none}.state.bad,.state.wait{display:inline}
   .cm-line{padding:0 20px!important}.cm-content{padding-top:14px!important}
   .l-h1,.l-h2,.l-show{background-position:8px 0;background-size:calc(100% - 16px) 100%;box-shadow:inset 8px 0 var(--bg),inset 11px 0 var(--accent)}
   .l-cmd{box-shadow:inset 8px 0 var(--bg),inset 11px 0 var(--accent)}
