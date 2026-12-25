@@ -16,7 +16,7 @@ function applyBuild(base, step) {
   out.tags = step.tags ?? base.tags; out.name = step.name; out.extra = step.extra;
   out.problems = step.problems; out.skip = step.skip || base.skip; out.backup = step.backup;
   if (step.layout) out.layout = step.layout;
-  out.bg = step.bg ?? base.bg; out.carry = step.carry;
+  out.bg = step.bg ?? base.bg; out.carry = step.carry; out.text = step.text ?? base.text; out.captions = step.captions ?? base.captions;
   for (const f of out.items) if (f.k === 'fig') { // a finished reveal stays finished
     if (f.step) f.panel = f.step.slice(-1);
     delete f.reveal; delete f.step;
@@ -92,7 +92,7 @@ export function resolveSlides(deck, load, path = '', trail = []) {
       }
       const own = raw.notes.some((n) => n.trim());
       picked.forEach((x, n) => out.push(prev = {
-        ...x, line: raw.line, end: raw.end, group: `${raw.line}:${x.group}`, tags: raw.tags ?? null, backup: raw.backup, bg: raw.bg ?? x.bg ?? x.carry, carry: raw.carry,
+        ...x, line: raw.line, end: raw.end, group: `${raw.line}:${x.group}`, tags: raw.tags ?? null, backup: raw.backup, bg: raw.bg ?? x.bg ?? x.carry, carry: raw.carry, text: raw.text ?? x.text, captions: raw.captions ?? x.captions,
         notes: own ? (n === 0 ? raw.notes : []) : x.notes, problems: n ? [] : raw.problems, skip: raw.skip,
       }));
       continue;

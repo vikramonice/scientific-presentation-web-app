@@ -25,12 +25,12 @@ A slide with only a heading becomes a statement. You did not choose a layout, th
 ---
 /photos Camp "Main camp, three days after the storm"
 
-A photo fills the slide. Its caption follows the template: try another one under Style. These pictures are drawn, not real.
+A photo fills the slide. Its caption follows the template. The button A under the slide puts it on a dark or light background, and Crop trims the photo. These pictures are drawn, not real.
 
 ---
 /photos Camp Drill "Ice edge" "Four weeks between the camp and the ice edge"
 
-Several photos become a collage. You only name them.
+Several photos become a collage. You only name them. The two small icons above the slides show the same talk made for a phone.
 
 ---
 /section A figure first

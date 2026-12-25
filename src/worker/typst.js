@@ -90,15 +90,15 @@ function render(src) {
 async function run(m) {
   const mine = ++job;
   const t0 = performance.now();
-  deck = compose(m.text, { texts, images }, { path: m.path, version: m.version, imgPath: (p) => `/img/${ids.get(p)}.svg` });
+  deck = compose(m.text, { texts, images }, { path: m.path, version: m.version, format: m.format, imgPath: (p) => `/img/${ids.get(p)}.svg` });
   const pages = deck.pages;
   post({
     t: 'deck', seq: m.seq, parseMs: performance.now() - t0,
     pages: pages.map((p) => ({
       key: p.src, line: p.line, end: p.end, n: p.n, kind: p.kind, title: p.title, words: p.words, seconds: p.seconds, step: p.step, steps: p.steps, group: p.group, sep: p.sep, isBuild: !!p.isBuild, repeat: !!p.repeat,
-      backup: !!p.backup, tags: p.tags ?? [], imgs: p.imgs, hasSource: p.hasSource, notes: p.notes.join('\n').trim(), hasText: p.items.some((i) => i.k === 'text' || i.k === 'big'), from: p.from?.name ?? null, name: p.name ?? null, bg: p.bg ? !p.bg.normal : false, run: !!p.carry,
+      backup: !!p.backup, tags: p.tags ?? [], imgs: p.imgs, hasSource: p.hasSource, notes: p.notes.join('\n').trim(), hasText: p.items.some((i) => i.k === 'text' || i.k === 'big'), from: p.from?.name ?? null, name: p.name ?? null, bg: p.bg ? !p.bg.normal : false, run: !!p.carry, look: p.look,
     })),
-    total: deck.total, sections: deck.sections.map((s) => s.md), tags: deck.tags, version: deck.version, problems: deck.problems, seconds: deck.seconds, minutes: deck.minutes, theme: deck.theme, size: deck.size,
+    total: deck.total, sections: deck.sections.map((s) => s.md), tags: deck.tags, version: deck.version, problems: deck.problems, seconds: deck.seconds, minutes: deck.minutes, theme: deck.theme, size: deck.size, format: deck.format, main: deck.main,
     title: String(deck.meta.title ?? ''), inst: deck.inst?.name ?? null, imgIds: [...ids], needs: deck.needs, logos: deck.logos.map((l) => l.path),
     bib: [...deck.bib.values()].map((e) => [e.key, shortCite(e), e.title ?? '']),
   });
@@ -146,8 +146,9 @@ async function makePdf(m) { // m.files: [path, Uint8Array], already the right co
   const ext = new Map(m.files.map(([p, b]) => [p, sniff(b) ?? p.split('.').pop().toLowerCase()]));
   const at = (p) => `/full/${[...ext.keys()].indexOf(p)}.${ext.get(p)}`;
   for (const [p, b] of m.files) compiler.map_shadow(at(p), withoutTraces(b)); // a shared PDF should not tell where and when a photo was taken
-  const d = compose(m.text, { texts, images }, { path: m.path, version: m.version, imgPath: at });
-  compiler.add_source('/export.typ', m.what === 'handout' ? d.handoutDoc() : d.slidesDoc());
+  const cuts = new Map((m.cuts ?? []).map(([key, w, h]) => [key, { src: at(key), w, h }]));
+  const d = compose(m.text, { texts, images }, { path: m.path, version: m.version, format: m.format, cuts, imgPath: at });
+  compiler.add_source('/export.typ', m.what === 'handout' ? d.handoutDoc() : m.what === 'pocket' ? d.pocketDoc() : d.slidesDoc());
   const world = compiler.snapshot('/', '/export.typ', undefined);
   const out = world.get_artifact(1, 2);
   world.free();

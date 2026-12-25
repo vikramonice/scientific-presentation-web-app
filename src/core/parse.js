@@ -11,6 +11,8 @@ export const DIRECTIVES = {
   photos: 'Photos that fill the slide: /photos camp "Our camp", or several for a collage',
   background: 'Background of this slide: /background ice, or a photo, or add "from here"',
   caption: 'Caption of the figure or photos',
+  text: 'Background behind the words: /text dark, light or none',
+  captions: 'Background behind the captions: /captions dark, light or none',
   circle: 'Circle on the figure: /circle 62,70 6 "614 m"',
   arrow: 'Arrow on the figure: /arrow 40,30 > 62,70 "deepest point"',
   box: 'Box on the figure: /box 50,50 20x10',
@@ -110,15 +112,32 @@ export function parseFig(arg) {
   return { item: f, bad };
 }
 
+const cropAt = (tk, i) => { const p = pt(tk[i + 1]?.t), z = size(tk[i + 2]?.t); return p && z ? { x: p.x, y: p.y, w: z.w, h: z.h } : null; };
+const cropText = (r) => (r ? ` crop ${r.x},${r.y} ${r.w}x${r.h}` : '');
+const quoted = (s) => (/\s/.test(s) ? `"${s}"` : s);
+/** The same command line with another crop, or none. `n` counts the words of /photos, see photoList. */
+export function withCrop(line, n, r) {
+  const m = /^\/(\w+)\s*(.*?)\s*$/.exec(line); if (!m) return line;
+  const what = m[1].toLowerCase();
+  if (what === 'background') return `/background ${backgroundText({ ...parseBackground(m[2]), crop: r, at: null })}`;
+  if (what !== 'photos' && what !== 'photo') return line.trimEnd().replace(/\s+crop\s+\S+\s+\S+/i, '') + cropText(r);
+  const p = parsePhotos(m[2]); Object.assign(p.toks[n], { crop: r, at: null });
+  return `/${what} ` + p.toks.map((k) => (k.q !== undefined ? `"${k.q}"` : k.t) + (k.at ? ` ${k.at.x},${k.at.y}` : '') + cropText(k.crop)).join(' ') + (p.side ? ` ${p.side}` : '') + (p.at ? ` ${p.at}` : '') + (p.whole ? ' whole' : '');
+}
+export const backgroundText = (b) => [b.mode, b.tint, b.accent && 'accent', b.color, b.photo && (parseBackground(quoted(b.photo)).photo === b.photo && !/\s/.test(b.photo) ? b.photo : `"${b.photo}"`), b.crop && cropText(b.crop).trim(), b.at && `${b.at.x},${b.at.y}`, b.shade !== undefined && `${Math.round(b.shade * 100)}%`, b.normal && 'normal', b.run && 'from here'].filter(Boolean).join(' ');
+
 /** Photos by name. A text in quotes is the caption of the photo before it, or of all when there is only one. */
 export function parsePhotos(arg) {
   const p = { k: 'photos', toks: [] };
-  for (const { t, q } of tokens(arg)) {
+  const tk = tokens(arg);
+  for (let i = 0; i < tk.length; i++) {
+    const { t, q } = tk[i];
     if (q !== undefined) { p.toks.push({ q }); continue; }
     const low = t.toLowerCase(), at = pt(t);
     if (low === 'left' || low === 'right') p.side = low;
     else if (low === 'top' || low === 'bottom') p.at = low;
     else if (low === 'whole') p.whole = true;
+    else if (low === 'crop' && p.toks.length && cropAt(tk, i)) { p.toks.at(-1).crop = cropAt(tk, i); i += 2; }
     else if (at && p.toks.length) p.toks.at(-1).at = { x: at.x, y: at.y };
     else p.toks.push({ t: t.replace(/,$/, '') });
   }
@@ -127,8 +146,8 @@ export function parsePhotos(arg) {
 /** `has(name)` tells file names in quotes from captions. */
 export function photoList(p, has) {
   const list = []; let said = 0;
-  for (const k of p.toks) {
-    if (k.t !== undefined || !list.length || has(k.q)) list.push({ ref: k.t ?? k.q, at: k.at });
+  for (const [n, k] of p.toks.entries()) {
+    if (k.t !== undefined || !list.length || has(k.q)) list.push({ ref: k.t ?? k.q, at: k.at ?? undefined, crop: k.crop ?? undefined, n });
     else { list.at(-1).caption = k.q; if (k.at) list.at(-1).at = k.at; said++; }
   }
   const last = list.at(-1); let caption;
@@ -141,9 +160,12 @@ const ALSO = { blue: 'ice', green: 'moss', yellow: 'sand', beige: 'sand', brown:
 /** "dark ice from here", "#0a2540", "camp light", "normal" -> what to draw behind a slide */
 export function parseBackground(arg) {
   const b = {}, s = String(arg ?? '').replace(/\bfrom here( on)?\b/i, () => { b.run = true; return ''; });
-  for (const { t, q } of tokens(s)) {
+  const tk = tokens(s);
+  for (let i = 0; i < tk.length; i++) {
+    const { t, q } = tk[i];
     if (q !== undefined) { b.photo = q; continue; }
     const low = t.toLowerCase(), tint = TINTS.includes(low) ? low : ALSO[low], at = pt(t), pc = /^(\d+)%$/.exec(t);
+    if (low === 'crop' && b.photo && cropAt(tk, i)) { b.crop = cropAt(tk, i); i += 2; continue; }
     if (['normal', 'none', 'off'].includes(low)) b.normal = true;
     else if (low === 'dark' || low === 'light') b.mode = low;
     else if (/^#[0-9a-f]{6}$/i.test(t)) b.color = low; else if (/^#[0-9a-f]{3}$/i.test(t)) b.color = '#' + [...low.slice(1)].map((c) => c + c).join('');
@@ -304,6 +326,10 @@ export function parseDeck(text) {
       case 'tags': cur.tags = arg.toLowerCase().split(/[\s,]+/).filter(Boolean); break;
       case 'name': cur.name = slug(arg); break;
       case 'time': { const t = parseTime(arg); if (t === null) warn(line, '/time needs a length, like /time 30s'); else cur.extra = t; break; }
+      case 'text': case 'captions': {
+        const v = arg.trim().toLowerCase(), ok = ['dark', 'light', 'none', 'normal', ...(name === 'captions' ? ['shade', 'plate', 'label', 'band', 'block'] : [])];
+        if (ok.includes(v)) { any = true; cur[name] = v; } else warn(line, `/${name} needs one of: ${ok.join(', ')}`); break;
+      }
       case 'layout': cur.layout = arg.trim().toLowerCase(); break;
       case 'drop': push({ k: 'drop', what: arg.trim().toLowerCase(), line }); break;
       case 'replace': { const [a, b] = tokens(arg).map((t) => t.q ?? t.t); push({ k: 'replace', from: a ?? '', to: b ?? '', line }); break; }

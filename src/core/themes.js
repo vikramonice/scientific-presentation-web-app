@@ -89,7 +89,16 @@ export function talkTheme(meta, inst) {
 }
 const pick = ({ bg, ink, muted, accent, onAccent, line, hl }) => ({ bg, ink, muted, accent, onAccent, line, hl });
 
-export const CAPTIONS = { shade: 'White on a soft shadow', plate: 'Framed, caption below', label: 'Small label in the corner', band: 'Large, in a band below', block: 'Bold block of colour' };
+export const CAPTIONS = { shade: 'White on a soft shadow', plate: 'Framed, caption below', label: 'Small label in the corner', band: 'Large, in a band below', block: 'Bold block of colour', none: 'Words only, white or black to suit the photo', dark: 'On a dark background', light: 'On a light background' };
+/** Paper and inks for words with their own background. */
+export const boxOf = (id, mode) => { const { bg, ink, muted } = THEMES[id][mode]; return { bg, ink, muted }; };
+export const captionLook = (id, captions) => ({ captions, capbox: captions === 'dark' || captions === 'light' ? boxOf(id, captions) : null });
+/** The same for all other words of a slide on background `on`: the box stays visible on a paper of its own colour. */
+export function wordsLook(meta, inst, mode, on) {
+  const { text, muted, background, ...rest } = meta, c = pickTheme({ ...rest, mode }, inst), same = on && contrast(on, c.bg) < 1.2;
+  const box = same ? mix(c.bg, c.ink, mode === 'dark' ? 0.14 : 0.08) : c.bg, r = readable(c, box);
+  return { box, ink: r.ink, muted: r.muted, accent: r.accent, onAccent: r.onAccent, line: r.line, hl: r.hl };
+}
 /** Settings -> one flat theme. `inst` is an entry of institutes.yml, or null. */
 export function pickTheme(meta = {}, inst = null) {
   const want = String(meta.template ?? 'quiet').toLowerCase().trim();
@@ -104,6 +113,6 @@ export function pickTheme(meta = {}, inst = null) {
   // marks sit on the figure card, which is white, so they need a colour that shows there
   c.mark = contrast(c.accent, c.card) >= 3 ? c.accent : base.light.accent;
   const { light, dark, about, ...rest } = base;
-  const captions = String(meta.captions ?? '').toLowerCase(); if (CAPTIONS[captions]) rest.captions = captions;
+  const captions = String(meta.captions ?? '').toLowerCase(); if (CAPTIONS[captions]) rest.captions = captions; rest.capbox = captionLook(id, rest.captions).capbox;
   return { ...rest, id, mode, ...c, known: want in THEMES || want in ALIAS };
 }

@@ -111,7 +111,7 @@ test('a local folder: saves in place, sees outside edits, never overwrites them'
 test('versions and PDFs: slides, small file, handout', async () => {
   const p = await open(); await folder(p, FILES());
   await p.getByText('Open a folder on this device').click(); await p.locator('.talk', { hasText: 'Local' }).click(); await settled(p);
-  for (const [item, file, n] of [['Slides Full', 'My talk.pdf', 4], ['Slides, small', 'My talk (small).pdf', 4], ['Handout', 'My talk (handout).pdf', 1]]) {
+  for (const [item, file, n] of [['Slides For a laptop', 'My talk.pdf', 4], ['Slides for a phone', 'My talk (phone small).pdf', 4], ['Notes on your phone', 'My talk (notes for phone).pdf', 4], ['Slides, small', 'My talk (small).pdf', 4], ['Handout', 'My talk (handout).pdf', 1]]) {
     await p.getByRole('button', { name: 'PDF', exact: true }).click(); await p.getByRole('menuitem', { name: item }).click();
     await until(p, async (f) => (await names()).includes(f), file);
     const s = await p.evaluate(() => { const t = new TextDecoder('latin1').decode(sastrugi.pdf); return { head: t.slice(0, 5), pages: +(/\/Count (\d+)/.exec(t)?.[1] ?? 0) }; });
@@ -231,7 +231,7 @@ test('the writing guide puts lines in, follows the cursor and stays hidden', asy
 
 test('backgrounds: one slide, from here on, back to normal, whole talk', async () => {
   const p = await example(), text = () => p.evaluate(() => sastrugi.editor.text()), bg = (i) => p.evaluate((i) => /look: \(bg: rgb\("(#\w+)"/.exec(sastrugi.deck.pages[i].key)?.[1] ?? '', i);
-  const pick = async (scope, what) => { await p.locator('.frame.now .paint').click(); await p.getByRole('button', { name: scope, exact: true }).click(); await p.getByRole('button', { name: what, exact: true }).click(); await settled(p); };
+  const pick = async (scope, what) => { await p.locator('.frame.now [data-act=paint]').click(); await p.getByRole('button', { name: scope, exact: true }).click(); await p.getByRole('button', { name: what, exact: true }).click(); await settled(p); };
   await goto(p, '# One idea per slide'); await pick('From here on', 'Moss');
   assert.match(await text(), /---\n\/background moss from here\n# One idea/); assert.ok(await bg(1) && await bg(1) === await bg(4));
   await goto(p, '# One idea per slide'); await pick('This slide', 'Light sand'); // the run goes on after it
@@ -252,7 +252,43 @@ test('photos from a phone: added together, upright, and without their place in t
   await until(p, () => /\/photos "IMG 1" IMG_2/.test(sastrugi.editor.text())); await until(p, () => sastrugi.sizes.get('figures/IMG_2.jpg')?.h === 400); await settled(p);
   assert.equal(await p.evaluate(() => sastrugi.sizes.get('figures/IMG_2.jpg').w), 200);
   await until(p, () => sastrugi.deck.pages.at(-1).kind === 'full');
-  await p.getByRole('button', { name: 'PDF', exact: true }).click(); await p.getByRole('menuitem', { name: 'Slides Full' }).click(); await until(p, () => sastrugi.pdf);
+  await p.getByRole('button', { name: 'PDF', exact: true }).click(); await p.getByRole('menuitem', { name: 'Slides For a laptop' }).click(); await until(p, () => sastrugi.pdf);
   assert.equal(await p.evaluate(() => new TextDecoder('latin1').decode(sastrugi.pdf).includes('SECRETCAM')), false);
+  fine(p); await p.context().close();
+});
+
+test('the A buttons go round, for words and for captions', async () => {
+  const p = await example(), text = () => p.evaluate(() => sastrugi.editor.text()), tap = async (what) => { await p.locator(`.frame.now [data-act=${what}]`).click(); await settled(p); };
+  await goto(p, '/photos Camp "Main');
+  await tap('captions'); assert.match(await text(), /\/captions none\n\/photos Camp "Main/); await tap('captions'); assert.match(await text(), /\/captions dark\n/); await tap('captions'); assert.match(await text(), /\/captions light\n/);
+  await tap('captions'); assert.doesNotMatch(await text(), /\/captions/);
+  await goto(p, '# One idea per slide'); await tap('text'); assert.match(await text(), /\/text dark\n# One idea/); await tap('text'); await tap('text'); assert.doesNotMatch(await text(), /\/text/);
+  assert.ok(await p.evaluate(() => sastrugi.sizes.get('figures/Camp.jpg').tone.length === 64));
+  fine(p); await p.context().close();
+});
+
+test('crop: a photo, a background, and nothing of the rest in the PDF', async () => {
+  const p = await example(), text = () => p.evaluate(() => sastrugi.editor.text());
+  await setText(p, '---\ntitle: T\n---\n/photos Camp "W"\n---\n# A\n/background dark Aurora\n'); await settled(p); await goto(p, '/photos Camp'); await settled(p);
+  const open = () => p.locator('.frame.now [data-act=crop]').click(), drag = async (sel, dx, dy) => { const b = await p.locator(sel).boundingBox(), x = b.x + b.width / 2, y = b.y + b.height / 2; await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x + dx, y + dy, { steps: 4 }); await p.mouse.up(); };
+  await open(); const box = await p.locator('.crop').boundingBox(); assert.ok(Math.abs(box.width / box.height - 16 / 9) < 0.02, 'starts in the shape of the slide');
+  await drag('.crop .se', -200, -60); const b2 = await p.locator('.crop').boundingBox(); assert.ok(Math.abs(b2.width / b2.height - 16 / 9) < 0.02); assert.ok(b2.width < box.width - 80);
+  await p.getByRole('button', { name: 'Crop', exact: true }).last().click(); await settled(p);
+  assert.match(await text(), /\/photos Camp crop [\d.]+,[\d.]+ [\d.]+x[\d.]+ "W"/);
+  await goto(p, '# A'); await open(); await p.getByRole('button', { name: 'Free' }).click(); await drag('.crop .nw', 120, 80); await p.getByRole('button', { name: 'Crop', exact: true }).last().click(); await settled(p);
+  assert.match(await text(), /\/background dark Aurora crop /);
+  const sent = await p.evaluate(async () => { const post = Worker.prototype.postMessage; let got; Worker.prototype.postMessage = function (m, ...a) { if (m.t === 'export') got = { files: m.files.map((f) => f[0]), cuts: m.cuts.length }; return post.call(this, m, ...a); }; await sastrugi.exportPdf('slides'); Worker.prototype.postMessage = post; return got; });
+  assert.equal(sent.cuts, 2); assert.ok(sent.files.every((f) => f.includes('|')), sent.files.join()); assert.ok(await p.evaluate(() => sastrugi.pdf?.length > 1000));
+  await open(); await p.locator('dialog').getByRole('button', { name: 'Show all of it' }).click(); await settled(p); assert.match(await text(), /\/background dark Aurora\n/);
+  fine(p); await p.context().close();
+});
+
+test('laptop and phone: two icons, one text, and a talk made for the phone', async () => {
+  const p = await example(), ratio = () => p.evaluate(() => { const b = sastrugi.preview.frames[1].paper.getBoundingClientRect(); return b.width / b.height; }), before = await p.evaluate(() => sastrugi.editor.text());
+  assert.ok(Math.abs(await ratio() - 16 / 9) < 0.02);
+  await p.getByRole('button', { name: 'Phone slides' }).click(); await settled(p); assert.ok(Math.abs(await ratio() - 9 / 16) < 0.02); assert.deepEqual(await p.evaluate(() => sastrugi.issues().filter((x) => x.level === 'error').map((x) => x.text)), []);
+  await p.getByRole('button', { name: 'Laptop slides' }).click(); await settled(p); assert.ok(Math.abs(await ratio() - 16 / 9) < 0.02); assert.equal(await p.evaluate(() => sastrugi.editor.text()), before);
+  await p.locator('.name').click(); await p.getByRole('button', { name: 'New talk' }).click(); await p.getByLabel('Name of the talk').fill('Tall'); await p.locator('dialog').getByRole('button', { name: 'Phone slides' }).click(); await p.getByRole('button', { name: 'Create' }).click(); await until(p, () => sastrugi.deck?.title === 'Tall'); await settled(p);
+  assert.deepEqual(await p.evaluate(() => [sastrugi.deck.main, sastrugi.deck.size.h]), ['phone', 960]);
   fine(p); await p.context().close();
 });

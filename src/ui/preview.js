@@ -11,21 +11,25 @@ export function drawSvg(el, svg, urlOf) {
 }
 export const refreshImage = (el, n, url) => el.shadowRoot.querySelectorAll(`image[data-img="${n}"]`).forEach((i) => i.setAttribute('href', url));
 
+const SAID = { dark: 'on dark', light: 'on light', none: 'no background' };
+/** The "A" button: shows how words stand on the slide now, and a tap takes the next way. */
+const letter = (act, now, name) => { const s = `${name}: ${SAID[now] ?? 'as the template'}`; return h('button.act.letter', { type: 'button', 'data-act': act, title: `${s}. Tap to change`, 'aria-label': `${s}. Tap to change` }, h('i.' + (SAID[now] ? now : 'plain'), {}, 'A'), name); };
+
 export class Preview {
-  constructor(root, { onPick, onView, urlOf, onPaint }) {
+  constructor(root, { onPick, onView, urlOf, onAct }) {
     Object.assign(this, { root, onView, urlOf });
     this.frames = []; this.svgs = new Map(); this.focus = -1; this.visible = new Set();
     this.watch = new IntersectionObserver((es) => {
       for (const e of es) { const f = e.target.frame; if (!f) continue; f.near = e.isIntersecting; if (f.near) this.visible.add(f); else this.visible.delete(f); this.#show(f); }
       this.onView(this.visibleList());
     }, { root, rootMargin: '500px 0px' });
-    root.addEventListener('click', (e) => { const f = e.target.closest('.frame')?.frame; if (f) { onPick(f.i); if (e.target.closest('.paint')) onPaint(this.focus); } });
+    root.addEventListener('click', (e) => { const f = e.target.closest('.frame')?.frame; if (f) { onPick(f.i); const act = e.target.closest('[data-act]')?.dataset.act; if (act) onAct(act, this.focus); } });
     root.addEventListener('keydown', (e) => { const f = e.target.closest('.frame')?.frame; if (f && e.target === f.el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onPick(f.i); } });
   }
   visibleList() { return [...this.visible].map((f) => f.i).sort((a, b) => Math.abs(a - this.focus) - Math.abs(b - this.focus)); }
 
   setDeck(pages, size) {
-    this.root.style.setProperty('--ratio', `${size.w} / ${size.h}`);
+    this.root.style.setProperty('--ratio', `${size.w} / ${size.h}`); this.root.classList.toggle('tall', size.h > size.w);
     const byKey = new Map(), now = new Set(pages.map((p) => p.key));
     for (const f of this.frames) if (!byKey.has(f.key)) byKey.set(f.key, f);
     const spare = this.frames.filter((f) => !now.has(f.key) || byKey.get(f.key) !== f), used = new Set();
@@ -54,7 +58,7 @@ export class Preview {
     const p = f.page, part = p.isBuild ? 'build' : p.steps > 1 ? `${p.step + 1} of ${p.steps}` : p.repeat ? 'again' : '';
     f.el.classList.toggle('sub', p.isBuild || p.step > 0); f.el.classList.toggle('backup', p.backup);
     f.el.setAttribute('aria-label', `Slide ${p.n ?? 'backup'}: ${p.title}`);
-    f.cap.replaceChildren(h('b', {}, p.backup ? 'Backup' : String(p.n)), part && h('span', {}, part), p.tags.length ? h('span.tag', {}, p.tags.join(', ')) : '', p.from ? h('span.tag', {}, 'from ' + p.from) : '', h('button.paint', { type: 'button', title: 'Change the background of this slide' }, 'Background'), h('span.time', {}, clock(p.seconds)));
+    f.cap.replaceChildren(h('b', {}, p.backup ? 'Backup' : String(p.n)), part && h('span', {}, part), p.tags.length ? h('span.tag', {}, p.tags.join(', ')) : '', p.from ? h('span.tag', {}, 'from ' + p.from) : '', h('span.acts', {}, p.look?.hasWords && letter('text', p.look.words, 'Text'), p.look?.hasCaptions && letter('captions', p.look.captions, 'Caption'), !p.from && p.imgs.some((i) => i.canCrop) && h('button.act', { type: 'button', 'data-act': 'crop', title: 'Crop a picture of this slide' }, 'Crop'), h('button.act', { type: 'button', 'data-act': 'paint', title: 'Change the background of this slide' }, 'Background')), h('span.time', {}, clock(p.seconds)));
   }
   #show(f) {
     if (!f.near) { if (f.shown) { f.paper.shadowRoot.replaceChildren(); f.shown = ''; } return false; }

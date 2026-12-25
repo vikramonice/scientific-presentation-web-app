@@ -3,6 +3,7 @@ import { h, fill, toast, dialog, menu } from './dom.js';
 import { createEditor, newSlide, toggleShow } from './editor.js';
 import { Preview, paper, drawSvg } from './preview.js';
 import { figureTool } from './figuretool.js';
+import { cropTool } from './croptool.js';
 import { Guide } from './guide.js';
 import { LocalStore, canUseFolders } from '../store/local.js';
 import { BrowserStore } from '../store/browser.js';
@@ -12,11 +13,12 @@ import { kv } from '../store/idb.js';
 import { checkTalk, clock } from '../core/check.js';
 import { parseFigures, writeFigures, join, dirname, basename, stem } from '../core/figures.js';
 import { slideName } from '../core/expand.js';
-import { TINTS, parseDeck, parseFrontMatter } from '../core/parse.js';
+import { TINTS, parseDeck, parseFrontMatter, parseBackground, backgroundText, withCrop } from '../core/parse.js';
+import { toneOf } from '../core/tone.js';
 import { THEMES, CAPTIONS, tintOf } from '../core/themes.js';
 
 const S = {
-  store: null, files: [], texts: new Map(), sizes: new Map(), path: null, stamp: undefined, saved: '', dirty: false, version: '',
+  store: null, files: [], texts: new Map(), sizes: new Map(), path: null, stamp: undefined, saved: '', dirty: false, version: '', format: null, // null: the shape the talk is made for
   deck: null, metas: new Map(), errors: new Map(), seq: 0, ids: new Map(), urls: new Map(), light: new Map(), asked: new Set(), timing: [], tab: 'slides', view: 'write',
 };
 const framed = window.top !== window; // shown inside another site, where folders, sign-in and downloads are blocked
@@ -60,10 +62,15 @@ const ON = {
     if (m.seq === S.seq) { check(); if (S.metas.size > 600) { const live = new Set(S.deck.pages.map((p) => p.key)); for (const M of [S.metas, S.errors]) for (const k of M.keys()) if (!live.has(k)) M.delete(k); } }
   },
   sizes(m) { for (const [p, d] of m.sizes) S.sizes.set(p, d); typst.postMessage({ t: 'files', images: m.sizes }); send(); },
-  light(m) { if (m.blob) setUrl(m.path, m.blob); else if (S.light.get(m.path) instanceof Blob) setUrl(m.path, S.light.get(m.path)); },
+  light(m) { if (m.tone) setTone(m.path, m.tone); if (m.blob) setUrl(m.path, m.blob); else if (S.light.get(m.path) instanceof Blob) setUrl(m.path, S.light.get(m.path)); },
   bad: (m) => toast(`${basename(m.path)} could not be read as an image`),
   library: (m) => libraryDeck(m), libsvg: (m) => librarySvg(m),
 };
+/** Brightness of a photo, to choose white or black words on it. */
+function setTone(path, tone) {
+  const now = { ...S.sizes.get(path), tone }; if (!now.w) return; S.sizes.set(path, now); typst.postMessage({ t: 'files', images: [[path, now]] });
+  if (S.deck?.pages.some((p) => (p.look?.words === 'none' || p.look?.captions === 'none') && p.imgs.some((i) => i.path === path))) send();
+}
 function setUrl(path, blob) {
   const old = S.urls.get(path), u = URL.createObjectURL(blob); S.urls.set(path, u);
   const id = S.ids.get(path); if (id !== undefined) { preview.image(id, u); libImage(id, u); }
@@ -88,7 +95,7 @@ async function wantLight(path) { // sizes were known from the listing (OneDrive)
   try {
     const blob = await (S.store.readLight ?? S.store.readFile).call(S.store, path); setUrl(path, blob);
     // a listing may give the size of an upright phone photo as if it were lying down: the picture itself decides
-    if (/\.jpe?g$/i.test(path)) { const b = await createImageBitmap(blob), was = S.sizes.get(path); if (was && (b.width - b.height) * (was.w - was.h) < 0) { const now = { w: was.h, h: was.w }; S.sizes.set(path, now); typst.postMessage({ t: 'files', images: [[path, now]] }); send(); } b.close(); }
+    if (/\.(jpe?g|webp)$/i.test(path)) { const b = await createImageBitmap(blob), was = S.sizes.get(path); if (was && (b.width - b.height) * (was.w - was.h) < 0) { const now = { w: was.h, h: was.w }; S.sizes.set(path, now); typst.postMessage({ t: 'files', images: [[path, now]] }); send(); } setTone(path, toneOf(b)); b.close(); }
   } catch { S.asked.delete(path); }
 }
 
@@ -103,7 +110,7 @@ function send(typedAt) {
 }
 function post() {
   if (queued) return; queued = true;
-  queueMicrotask(() => { queued = again = false; away = S.seq; typst.postMessage({ t: 'compose', seq: S.seq, path: S.path, text: editor.text(), version: S.version, focus: Math.max(0, pageAt(editor.line(), S.deck?.pages ?? [])), visible: preview.visibleList().slice(0, 12) }); });
+  queueMicrotask(() => { queued = again = false; away = S.seq; typst.postMessage({ t: 'compose', seq: S.seq, path: S.path, text: editor.text(), version: S.version, format: S.format ?? undefined, focus: Math.max(0, pageAt(editor.line(), S.deck?.pages ?? [])), visible: preview.visibleList().slice(0, 12) }); });
 }
 function release(seq) { if (seq < away) return; away = 0; if (again) requestAnimationFrame(() => { if (again) post(); }); }
 function pageAt(line, pages) {
@@ -199,7 +206,7 @@ async function openStore(store, path) {
 async function openTalk(path) {
   await save();
   const r = await S.store.readText(path);
-  S.path = path; S.stamp = r.stamp; S.saved = r.text; S.dirty = false; S.version = ''; S.deck = null;
+  S.path = path; S.stamp = r.stamp; S.saved = r.text; S.dirty = false; S.version = ''; S.format = null; S.deck = null;
   S.texts.set(path, r.text);
   editor.open(r.text); shareTexts([path]); preview.focus = 0; away = 0; send(performance.now()); top(); setTab('slides');
   kv.set(`last-talk:${S.store.kind}:${S.store.label}`, path);
@@ -215,8 +222,9 @@ function talkList() {
 }
 const title = (p) => String(parseFrontMatter((S.texts.get(p) ?? '').split('\n')).meta.title ?? stem(p));
 function newTalk() {
-  const name = h('input', { type: 'text', placeholder: 'AGU 2026 talk', required: true }), who = h('input', { type: 'text', placeholder: 'Your name' }); let tpl = 'quiet';
+  const name = h('input', { type: 'text', placeholder: 'AGU 2026 talk', required: true }), who = h('input', { type: 'text', placeholder: 'Your name' }); let tpl = 'quiet', made = 'laptop';
   const pick = h('div.templates'); const show = () => fill(pick, Object.entries(THEMES).map(([k, t]) => swatch(k, t, k === tpl, () => { tpl = k; show(); }))); show();
+  const shape = h('div.seg'), showShape = () => fill(shape, formatButtons(made, (f) => { made = f; showShape(); }, true)); showShape();
   kv.get('author').then((a) => { if (a) who.value = a; });
   const d = dialog('New talk', h('form.stack', { onsubmit: async (e) => {
     e.preventDefault();
@@ -224,12 +232,16 @@ function newTalk() {
     if (!n) return; if (S.texts.has(path) || await S.store.exists(path)) return toast('A talk with this name is already here.');
     kv.set('author', who.value.trim());
     const q = (s) => (/[:#"'\[\]{}]/.test(s) ? JSON.stringify(s) : s);
-    const text = `---\ntitle: ${q(name.value.trim())}\nauthor: ${q(who.value.trim())}\ntemplate: ${tpl}\nmode: ${THEMES[tpl].defaultMode}\nnumbers: total\nprogress: false\nminutes: 12\n---\n/title\n\nWhat you say goes here, in plain paragraphs.\n\n---\n## One idea per slide\n> - A line with > in front shows on the slide\n\nType / at the start of a line for figures, big numbers and more.\n`;
+    const text = `---\ntitle: ${q(name.value.trim())}\nauthor: ${q(who.value.trim())}\ntemplate: ${tpl}\nmode: ${THEMES[tpl].defaultMode}\nnumbers: total\nprogress: false\nminutes: 12\n${made === 'phone' ? 'format: phone\n' : ''}---\n/title\n\nWhat you say goes here, in plain paragraphs.\n\n---\n## One idea per slide\n> - A line with > in front shows on the slide\n\nType / at the start of a line for figures, big numbers and more.\n`;
     await S.store.writeText(path, text); if (S.store.kind === 'onedrive') await S.store.list().catch(() => {});
     S.texts.set(path, text); S.files.push({ path, kind: 'text' }); d.close(); openTalk(path);
-  } }, h('label.field', {}, h('span', {}, 'Name of the talk'), name), h('label.field', {}, h('span', {}, 'Speaker'), who), h('div.field', {}, h('span', {}, 'Template'), pick), h('div.row.end', {}, h('button.primary', {}, 'Create'))));
+  } }, h('label.field', {}, h('span', {}, 'Name of the talk'), name), h('label.field', {}, h('span', {}, 'Speaker'), who), h('div.field', {}, h('span', {}, 'Made for'), shape), h('div.field', {}, h('span', {}, 'Template'), pick), h('div.row.end', {}, h('button.primary', {}, 'Create'))));
   name.focus();
 }
+const NS = 'http://www.w3.org/2000/svg', ICON = { laptop: 'M5 5.5h14v9.5H5zM2.5 18.5h19', phone: 'M7.5 3h9v18h-9zM11 18.2h2', grid: 'M4 5h7v5.5H4zM13 5h7v5.5h-7zM4 13.5h7V19H4zM13 13.5h7V19h-7z' };
+const icon = (k) => { const s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'icon'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', ICON[k]); s.append(p); return s; };
+/** The two shapes a talk can have, as two icons. */
+const formatButtons = (on, pick, words) => ['laptop', 'phone'].map((k) => { const l = k === 'laptop' ? 'Laptop' : 'Phone'; return h('button.shape' + (k === on ? '.on' : ''), { type: 'button', title: `${l} slides`, 'aria-label': `${l} slides`, 'aria-pressed': String(k === on), onclick: () => pick(k) }, icon(k), words && l); });
 const swatch = (k, t, on, run) => { const c = t[t.defaultMode]; return h('button.swatch' + (on ? '.on' : ''), { type: 'button', 'aria-pressed': String(on), onclick: run }, h('span.card', { style: `background:${c.bg};color:${c.ink};font-family:'${t.head}';font-weight:${t.headWeight}` }, 'Ice', h('i', { style: `background:${c.accent}` })), h('b', {}, t.label), h('small', {}, t.about)); };
 
 /** First screen: where are the talks? */
@@ -319,11 +331,11 @@ function check() {
   if (S.tab === 'check') panel();
 }
 const KINDS = { writing: 'Writing', text: 'Text size', words: 'Words', figure: 'Figures', source: 'Sources', contrast: 'Contrast', time: 'Time' };
-function setTab(t) { S.tab = t; for (const [k, b] of Object.entries(tabs)) { b.classList.toggle('on', k === t); b.setAttribute('aria-selected', String(k === t)); } slidesEl.hidden = t !== 'slides'; panelEl.hidden = t === 'slides'; gridBtn.hidden = t !== 'slides'; if (t !== 'slides') panel(); else preview.setFocus(preview.focus); }
+function setTab(t) { S.tab = t; for (const [k, b] of Object.entries(tabs)) { b.classList.toggle('on', k === t); b.setAttribute('aria-selected', String(k === t)); } slidesEl.hidden = t !== 'slides'; panelEl.hidden = t === 'slides'; gridBtn.hidden = shapeEl.hidden = t !== 'slides'; if (t !== 'slides') panel(); else preview.setFocus(preview.focus); }
 function panel() {
   const d = S.deck; if (!d) return fill(panelEl);
   if (S.tab === 'check') {
-    fill(panelEl, h('p.sum', {}, issues.length ? `${issues.length} thing${issues.length === 1 ? '' : 's'} to look at` : 'Nothing to fix. Good talk.'),
+    fill(panelEl, d.format !== d.main && h('p.sum', {}, `This is the ${d.format} version, arranged from your ${d.main} slides.`), h('p.sum', {}, issues.length ? `${issues.length} thing${issues.length === 1 ? '' : 's'} to look at` : 'Nothing to fix. Good talk.'),
       issues.map((x) => h('button.issue.' + x.level, { onclick: () => { editor.goto(x.line); show('write'); } }, h('span.k', {}, KINDS[x.kind] ?? x.kind), h('span', {}, x.text), h('small', {}, x.page !== undefined ? (d.pages[x.page].n ? `Slide ${d.pages[x.page].n}` : 'Backup') : x.line ? `Line ${x.line + 1}` : 'Whole talk'))));
   } else if (S.tab === 'figures') {
     const list = figures();
@@ -359,28 +371,37 @@ function libImage(n, url) { for (const p of libPapers) p?.shadowRoot.querySelect
 
 // ---- PDF ------------------------------------------------------------------
 let pdfJob = 0;
-async function exportPdf(what, small) {
+/** Really cuts a picture, so that what was cropped away is not hidden inside the PDF. */
+async function cutOut(b, r, png) {
+  const x = Math.round((r.x / 100) * b.width), y = Math.round((r.y / 100) * b.height), w = Math.max(1, Math.min(b.width - x, Math.round((r.w / 100) * b.width))), hh = Math.max(1, Math.min(b.height - y, Math.round((r.h / 100) * b.height)));
+  const c = new OffscreenCanvas(w, hh); c.getContext('2d').drawImage(b, x, y, w, hh, 0, 0, w, hh);
+  return { blob: await c.convertToBlob(png ? { type: 'image/png' } : { type: 'image/jpeg', quality: 0.92 }), w, h: hh };
+}
+async function exportPdf(what, small, format) { // format: laptop or phone, else the one the talk is made for
   if (S.exporting) return toast('A PDF is already being made.');
   if (!S.deck) return;
+  const shape = what === 'pocket' ? 'laptop' : format ?? S.deck.main;
   await save(); S.exporting = true;
   const note = toast(small ? 'Making the PDF' : 'Making the PDF with full-size figures', { ms: 0 });
   const w = newTypst();
   try {
     const paths = [...new Set([...S.deck.pages.flatMap((p) => p.imgs.map((i) => i.path)), ...S.deck.logos])];
-    const files = await Promise.all(paths.map(async (p) => {
-      const full = async () => S.store.readFile(p);
-      const f = small && S.urls.has(p) ? await (await fetch(S.urls.get(p))).blob() : await full();
-      return [p, new Uint8Array(await f.arrayBuffer())];
-    }));
+    const bytes = async (f) => new Uint8Array(await f.arrayBuffer()), used = S.deck.pages.flatMap((p) => p.imgs), whole = new Set([...used.filter((i) => !i.cut).map((i) => i.path), ...S.deck.logos]);
+    const cuts = [], files = (await Promise.all(paths.map(async (p) => {
+      const f = small && S.urls.has(p) ? await (await fetch(S.urls.get(p))).blob() : await S.store.readFile(p), out = whole.has(p) ? [[p, await bytes(f)]] : [];
+      const parts = new Map(used.filter((i) => i.path === p && i.cut).map((i) => [i.cut.key, i.cut]));
+      if (parts.size) { const b = await createImageBitmap(f); for (const c of parts.values()) { const q = await cutOut(b, c, /\.png$/i.test(p)); cuts.push([c.key, q.w, q.h]); out.push([c.key, await bytes(q.blob)]); } b.close(); }
+      return out;
+    }))).flat();
     const t0 = performance.now(), id = ++pdfJob;
     const data = await new Promise((ok, no) => {
       w.onmessage = ({ data: m }) => { if (m.t === 'pdf') m.error ? no(new Error(m.error)) : ok(m.data); if (m.t === 'dead') no(new Error(m.text)); };
       w.onerror = (e) => no(new Error(e.message || 'the PDF writer stopped, perhaps for lack of memory'));
       w.postMessage({ t: 'files', texts: [...S.texts], images: S.files.filter((f) => f.kind === 'image').map((f) => [f.path, S.sizes.get(f.path) ?? null]) });
-      w.postMessage({ t: 'export', id, what, files, text: editor.text(), path: S.path, version: S.version }, files.map(([, b]) => b.buffer));
+      w.postMessage({ t: 'export', id, what, files, text: editor.text(), path: S.path, version: S.version, format: shape, cuts }, files.map(([, b]) => b.buffer));
     });
     S.pdfMs = performance.now() - t0; S.pdf = data;
-    const tail = [S.version, small && what === 'slides' ? 'small' : '', what === 'handout' ? 'handout' : ''].filter(Boolean).join(' '), path = S.path.replace(/\.md$/, `${tail ? ` (${tail})` : ''}.pdf`);
+    const tail = [S.version, what === 'slides' && shape !== S.deck.main ? shape : '', small && what === 'slides' ? 'small' : '', what === 'handout' ? 'handout' : '', what === 'pocket' ? 'notes for phone' : ''].filter(Boolean).join(' '), path = S.path.replace(/\.md$/, `${tail ? ` (${tail})` : ''}.pdf`);
     const blob = new Blob([data], { type: 'application/pdf' }), url = URL.createObjectURL(blob);
     const open = () => window.open(url, '_blank');
     const size = data.length > 1e6 ? `${(data.length / 1e6).toFixed(1)} MB` : `${Math.round(data.length / 1e3)} KB`;
@@ -397,22 +418,24 @@ async function exportPdf(what, small) {
 const btn = (label, title2, onclick, extra = '') => h('button' + extra, { title: title2, 'aria-label': title2, onclick }, label);
 const talkBtn = h('button.name', { title: 'Open another talk', onclick: () => talkList() });
 const stateEl = h('span.state', { role: 'status' }), timeEl = h('span.clock'), verBtn = h('button.version', { title: 'Short and long versions of this talk' }), styleBtn = h('button', { title: 'Template and colours' }, 'Style'), pdfBtn = h('button.primary', {}, 'PDF');
-pdfBtn.onclick = () => menu(pdfBtn, [{ label: 'Slides', note: 'Full-size figures', run: () => exportPdf('slides') }, { label: 'Slides, small file', note: 'Lighter figures, for email', run: () => exportPdf('slides', true) }, { label: 'Handout', note: 'Slides with your notes, A4', run: () => exportPdf('handout', true) }]);
+pdfBtn.onclick = () => { const main = S.deck?.main ?? 'laptop', other = main === 'phone' ? 'laptop' : 'phone'; menu(pdfBtn, [{ label: 'Slides', note: `For ${main === 'phone' ? 'a phone' : 'a laptop or projector'}, full-size figures`, run: () => exportPdf('slides') }, { label: 'Slides, small file', note: 'Lighter figures, for email', run: () => exportPdf('slides', true) }, { label: `Slides for ${other === 'phone' ? 'a phone' : 'a laptop'}`, note: other === 'phone' ? 'The same talk on tall pages' : 'The same talk on wide pages', run: () => exportPdf('slides', other === 'phone', other) }, '-', { label: 'Notes on your phone', note: 'Slide on top, what you say below in large type', run: () => exportPdf('pocket', true) }, { label: 'Handout', note: 'Slides with your notes, A4', run: () => exportPdf('handout', true) }]); };
 verBtn.onclick = () => menu(verBtn, [{ label: 'All slides', run: () => { S.version = ''; send(); } }, ...(S.deck?.tags ?? []).map((t) => ({ label: t, note: `Slides without a tag, and those tagged ${t}`, run: () => { S.version = t; send(); } }))]);
 styleBtn.onclick = () => {
-  const now = S.deck?.theme, box = h('div.templates'), d = dialog('Style', [box, h('div.row', {}, h('span', {}, 'Colours'), h('div.seg', {}, ['light', 'dark'].map((m) => h('button' + (now?.mode === m ? '.on' : ''), { onclick: () => { editor.setMeta('mode', m); d.close(); } }, m === 'light' ? 'Light' : 'Dark'))), h('span.gap'), h('button', { onclick: () => { d.close(); pickBackground(preview.focus, 'talk'); } }, 'Background')),
-    h('label.field', {}, h('span', {}, 'Captions on photos'), h('select', { onchange: (e) => { if (e.target.value) editor.setMeta('captions', e.target.value); else editor.dropMeta('captions'); d.close(); } }, h('option', { value: '' }, `As the template: ${CAPTIONS[THEMES[now?.id ?? 'quiet'].captions].toLowerCase()}`), Object.entries(CAPTIONS).map(([k, l]) => h('option', { value: k, selected: k === parseFrontMatter(editor.text().split('\n')).meta.captions }, l)))), h('p.dimmed', {}, 'Institute names, colours and logos come from institutes.yml in your folder. Then write "institute: name" at the top of the talk.')]);
+  const now = S.deck?.theme, box = h('div.templates'), d = dialog('Style', [box, h('div.row', {}, h('span', {}, 'Colours'), h('div.seg', {}, ['light', 'dark'].map((m) => h('button' + (now?.mode === m ? '.on' : ''), { onclick: () => { editor.setMeta('mode', m); d.close(); } }, m === 'light' ? 'Light' : 'Dark'))), h('span.gap'), h('button', { onclick: () => { d.close(); pickBackground(preview.focus, 'talk'); } }, 'Background')), h('div.row', {}, h('span', {}, 'Made for'), h('div.seg', {}, formatButtons(S.deck?.main ?? 'laptop', (f) => { S.format = null; if (f === 'phone') editor.setMeta('format', f); else editor.dropMeta('format'); d.close(); }, true))),
+    h('div.two', {}, h('label.field', {}, h('span', {}, 'Behind the words'), h('select', { onchange: (e) => { if (e.target.value) editor.setMeta('text', e.target.value); else editor.dropMeta('text'); d.close(); } }, [['', 'As the template: nothing'], ['dark', 'A dark background'], ['light', 'A light background'], ['none', 'Words only, also on photos']].map(([k, l]) => h('option', { value: k, selected: k === (parseFrontMatter(editor.text().split('\n')).meta.text ?? '') }, l)))),
+    h('label.field', {}, h('span', {}, 'Captions on photos'), h('select', { onchange: (e) => { if (e.target.value) editor.setMeta('captions', e.target.value); else editor.dropMeta('captions'); d.close(); } }, h('option', { value: '' }, `As the template: ${CAPTIONS[THEMES[now?.id ?? 'quiet'].captions].toLowerCase()}`), Object.entries(CAPTIONS).map(([k, l]) => h('option', { value: k, selected: k === parseFrontMatter(editor.text().split('\n')).meta.captions }, l))))), h('p.dimmed', {}, 'Institute names, colours and logos come from institutes.yml in your folder. Then write "institute: name" at the top of the talk.')]);
   fill(box, Object.entries(THEMES).map(([k, t]) => swatch(k, t, now?.id === k, () => { editor.setMeta('template', k); editor.setMeta('mode', t.defaultMode); d.close(); })));
 };
 const helpBtn = btn('Guide', 'Show or hide the writing guide', () => toggleGuide(), '.guider');
 const tabs = Object.fromEntries([['slides', 'Slides'], ['check', 'Check'], ['figures', 'Figures'], ['library', 'Library']].map(([k, l]) => [k, h('button.tab', { role: 'tab', onclick: () => setTab(k) }, l)]));
-const gridBtn = btn('Overview', 'See all slides at once', () => { slidesEl.classList.toggle('grid'); gridBtn.classList.toggle('on'); preview.setFocus(preview.focus); }, '.quiet');
+const gridBtn = btn([icon('grid'), h('span', {}, 'Overview')], 'See all slides at once', () => { slidesEl.classList.toggle('grid'); gridBtn.classList.toggle('on'); preview.setFocus(preview.focus); }, '.quiet');
+const shapeEl = h('div.seg.shapes', { role: 'group', 'aria-label': 'Shape of the slides' });
 const slidesEl = h('div.slides', { 'aria-label': 'Slides' }), panelEl = h('div.panel', { hidden: true }), editEl = h('div.edit');
 const keys = h('div.keys', {}, btn('+ Slide', 'New slide', () => newSlide()(editor.view)), btn('Build', 'Repeat this slide with a change', () => newSlide('build')(editor.view)), btn('Show', 'Show or hide this line on the slide', () => { toggleShow(editor.view); editor.view.focus(); }), btn('/', 'Commands', () => { const l = editor.view.state.doc.lineAt(editor.view.state.selection.main.head); if (l.text.trim()) editor.insertLine('/'); else editor.view.dispatch({ changes: { from: l.from, to: l.to, insert: '/' }, selection: { anchor: l.from + 1 } }); editor.complete(); }), btn('Undo', 'Undo', async () => { (await import('@codemirror/commands')).undo(editor.view); editor.view.focus(); }));
 const nav = h('nav.views', {}, h('button.on', { 'data-v': 'write', onclick: () => show('write') }, 'Write'), h('button', { 'data-v': 'slides', onclick: () => show('slides') }, 'Slides'));
 const wide = () => innerWidth >= 1200;
 const guide = new Guide({ onUse: (how) => { if (!wide()) toggleGuide(false); show('write'); editor.use(how); }, onClose: () => toggleGuide(false) });
-const shell = h('div.shell', {}, h('header.top', {}, talkBtn, stateEl, h('span.gap'), timeEl, verBtn, styleBtn, helpBtn, pdfBtn), h('div.main', {}, h('section.left', {}, editEl, keys), h('section.right', {}, h('div.tabs', { role: 'tablist' }, Object.values(tabs), h('span.gap'), gridBtn), slidesEl, panelEl), guide.el), nav);
+const shell = h('div.shell', {}, h('header.top', {}, talkBtn, stateEl, h('span.gap'), timeEl, verBtn, styleBtn, helpBtn, pdfBtn), h('div.main', {}, h('section.left', {}, editEl, keys), h('section.right', {}, h('div.tabs', { role: 'tablist' }, Object.values(tabs), h('span.gap'), shapeEl, gridBtn), slidesEl, panelEl), guide.el), nav);
 function show(v) { S.view = v; shell.dataset.view = v; nav.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === v)); if (v === 'slides') preview.setFocus(preview.focus); }
 const busy = (t) => { S.busy = t; status(); };
 function status() {
@@ -422,11 +445,31 @@ function status() {
 function top() {
   const d = S.deck; talkBtn.replaceChildren(h('b', {}, S.path ? stem(S.path) : 'Open a talk'), h('small', {}, S.store?.label ?? ''));
   document.title = S.path ? `${stem(S.path)} · Sastrugi` : 'Sastrugi';
+  if (d) fill(shapeEl, formatButtons(d.format, (f) => { S.format = f === d.main ? null : f; send(); }));
   timeEl.hidden = !d; if (d) { timeEl.textContent = d.minutes ? `${clock(d.seconds)} of ${d.minutes} min` : clock(d.seconds); timeEl.classList.toggle('over', !!d.minutes && d.seconds > d.minutes * 63); timeEl.title = 'Estimated from your notes'; }
   verBtn.hidden = !d?.tags.length; verBtn.textContent = d?.version ? `Version: ${d.version}` : 'All slides'; status();
 }
 // The guide stands beside the slides on a wide window, slides over them on a narrower one, and is a sheet on a phone.
 function toggleGuide(on = !shell.classList.contains('guided')) { shell.classList.toggle('guided', on); helpBtn.classList.toggle('on', on); helpBtn.setAttribute('aria-expanded', String(on)); if (wide()) kv.set('guide', on); if (S.deck) requestAnimationFrame(() => preview.setFocus(preview.focus)); }
+
+// ---- words and crops ---------------------------------------------------------
+/** The "A" button: template, no background, dark, light. Where nothing lies behind the words, "no background" would change nothing, so it is passed over. */
+function nextLook(name, i) {
+  const p = S.deck.pages[i], now = name === 'text' ? p.look.words : p.look.captions, meta = parseFrontMatter(editor.text().split('\n')).meta;
+  const round = p.look.overPhoto ? ['none', 'dark', 'light', 'normal'] : ['dark', 'light', 'normal'], next = round[(round.indexOf(round.includes(now) ? now : 'normal') + 1) % round.length];
+  const needed = next !== 'normal' || p.isBuild || (name === 'text' && !!meta.text) || (name === 'captions' && ['none', 'dark', 'light'].includes(meta.captions));
+  editor.setCommand(name, needed ? `/${name} ${name === 'captions' && next === 'normal' && !p.isBuild && meta.captions ? THEMES[S.deck.theme.id].captions : next}` : '', p.line, p.end);
+}
+async function crop(i) {
+  const p = S.deck.pages[i], text = editor.text().split('\n');
+  const list = p.imgs.filter((x) => x.canCrop && (x.talk || /^\/(fig|photos?|background)\b/i.test(text[x.line] ?? '')));
+  if (!list.length) return toast('Write the picture as /fig or /photos to crop it.');
+  if (list.some((x) => !S.urls.has(x.path))) return toast('The picture is still loading. Try again in a moment.');
+  cropTool(list.map((x) => ({ name: x.ref, url: S.urls.get(x.path), crop: x.crop, shape: x.shape, ratio: x.w / x.h })), (k, r) => {
+    const x = list[k];
+    if (x.talk) { const b = parseBackground(String(parseFrontMatter(editor.text().split('\n')).meta.background ?? '')); editor.setMeta('background', backgroundText({ ...b, crop: r, at: null })); } else editor.setLine(x.line, (t) => withCrop(t, x.n, r));
+  });
+}
 
 // ---- backgrounds ------------------------------------------------------------
 let paintFor = 'slide';
@@ -456,7 +499,7 @@ const editor = createEditor(editEl, {
   onFiles: (f) => addImages(f).catch((e) => toast(e.message, { level: 'error' })),
   ctx: () => ({ figures: figures(), bib: S.deck?.bib ?? [], tags: S.deck?.tags ?? [], talks: [...S.texts.keys()].filter((p) => isMd(p) && p !== S.path).map(stem), slidesOf: (n) => { const p = [...S.texts.keys()].find((q) => stem(q).toLowerCase() === n.trim().toLowerCase()); return p ? [...new Set(parseDeck(S.texts.get(p)).slides.map(slideName).filter(Boolean))] : []; } }),
 });
-const preview = new Preview(slidesEl, { urlOf, onPaint: (i) => pickBackground(i), onPick: (i) => { const p = S.deck.pages[i]; preview.setFocus(i, false); const f = preview.focus; editor.goto(p.line, matchMedia('(min-width: 800px)').matches); preview.setFocus(f, false); }, onView: (v) => typst.postMessage({ t: 'view', visible: v.slice(0, 12) }) });
+const preview = new Preview(slidesEl, { urlOf, onAct: (what, i) => (what === 'paint' ? pickBackground(i) : what === 'crop' ? crop(i) : nextLook(what, i)), onPick: (i) => { const p = S.deck.pages[i]; preview.setFocus(i, false); const f = preview.focus; editor.goto(p.line, matchMedia('(min-width: 800px)').matches); preview.setFocus(f, false); }, onView: (v) => typst.postMessage({ t: 'view', visible: v.slice(0, 12) }) });
 S.editor = editor; S.preview = preview; S.openStore = openStore; S.exportPdf = exportPdf; S.issues = () => issues; S.save = save;
 timeEl.hidden = verBtn.hidden = true; kv.get('guide').then((on) => { if (wide()) toggleGuide(on ?? true); }); setTab('slides'); show('write');
 

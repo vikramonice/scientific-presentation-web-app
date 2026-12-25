@@ -1,14 +1,14 @@
 // The talk checker. Works on what the compiler reported, so sizes are the real drawn ones.
 import { contrast, hex } from './themes.js';
 
-export const LIMITS = { textPt: 18, words: 40, slideSeconds: 150, screenPx: 1920 };
+export const LIMITS = { textPt: 18, words: 40, slideSeconds: 150, screenPx: 1920, phoneTextPt: 16, phonePx: 1080 };
 
 /** pages from the worker, metas[i] = [{k:'text',size,over}|{k:'fig',id,w,v}], errors[i] = [text] */
 export function checkTalk({ pages, theme, size, problems, seconds, minutes }, metas, errors) {
   const out = problems.map((p) => ({ ...p, kind: 'writing' }));
   const add = (i, level, kind, text) => out.push({ page: i, line: pages[i].line, level, kind, text });
   const at = (i) => pages[i];
-  const seen = new Set();
+  const seen = new Set(), tall = size.h > size.w, least = tall ? LIMITS.phoneTextPt : LIMITS.textPt, px = tall ? LIMITS.phonePx : LIMITS.screenPx, screen = tall ? 'a phone' : 'a full-HD projector';
   pages.forEach((p, i) => {
     for (const e of errors[i] ?? []) add(i, 'error', 'writing', `This slide could not be drawn: ${e}`);
     const last = i === pages.length - 1 || pages[i + 1].group !== p.group; // judge a build by its last step
@@ -17,7 +17,7 @@ export function checkTalk({ pages, theme, size, problems, seconds, minutes }, me
     if (last && texts.some((x) => x.over)) add(i, 'error', 'text', 'The text does not fit on this slide, even at the smallest size');
     else if (last && p.kind !== 'references') {
       const small = Math.min(...texts.map((x) => x.size));
-      if (small < LIMITS.textPt) add(i, 'warn', 'text', `Small text: ${Math.round(small)} pt after fitting. Aim for ${LIMITS.textPt} pt or more.`);
+      if (small < least) add(i, 'warn', 'text', `Small text: ${Math.round(small)} pt after fitting. Aim for ${least} pt or more.`);
     }
     if (last && !['references', 'outline', 'title'].includes(p.kind) && p.words > LIMITS.words) add(i, 'warn', 'words', `${p.words} words on this slide. People read or listen, not both: aim for under ${LIMITS.words}.`);
     for (const f of m.filter((x) => x.k === 'fig')) {
@@ -26,9 +26,9 @@ export function checkTalk({ pages, theme, size, problems, seconds, minutes }, me
       const key = `${img.path}|${f.v}|${p.group}`;
       if (seen.has(key)) continue; seen.add(key);
       if (!/\.svg$/i.test(img.path) && !img.behind) {
-        const have = Math.round((img.w * f.v[2]) / 100), need = Math.round((f.w / size.w) * LIMITS.screenPx), part = f.v[2] < 99 ? 'This part of ' : '';
-        if (have < need * 0.5) add(i, 'error', 'figure', `${part}${img.ref} will look blurred: ${have} pixels wide where a full-HD projector shows ${need}`);
-        else if (have < need * 0.8) add(i, 'warn', 'figure', `${part}${img.ref} will look soft: ${have} pixels wide where a full-HD projector shows ${need}`);
+        const have = Math.round((img.w * f.v[2]) / 100), need = Math.round((f.w / size.w) * px), part = f.v[2] < 99 ? 'This part of ' : '';
+        if (have < need * 0.5) add(i, 'error', 'figure', `${part}${img.ref} will look blurred: ${have} pixels wide where ${screen} shows ${need}`);
+        else if (have < need * 0.8) add(i, 'warn', 'figure', `${part}${img.ref} will look soft: ${have} pixels wide where ${screen} shows ${need}`);
       }
       if (!img.credit && !img.photo && !p.hasSource) add(i, 'warn', 'source', `${img.ref} has no source. Add /credit ${img.ref} once, or /source on this slide.`);
     }

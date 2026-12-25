@@ -4,7 +4,8 @@ import qrcode from 'qrcode-generator';
 import { buildPages, pageSeconds } from './expand.js';
 import { inline, block, math, str } from './inline.js';
 import { parseBib, shortCite, footCite, fullCite } from './bib.js';
-import { talkTheme, backgroundLook, contrast } from './themes.js';
+import { talkTheme, backgroundLook, captionLook, wordsLook, pickTheme, CAPTIONS, contrast } from './themes.js';
+import { inkOver } from './tone.js';
 import { arrange } from './collage.js';
 import { findFigure, figureView, parseFigures, join, dirname, basename, stem } from './figures.js';
 import { parseDeck, photoList, TINTS, slug } from './parse.js';
@@ -27,7 +28,7 @@ const plain = (md) => md.replace(/\[@[^\]]*\]/g, '').replace(/[*_`=$]/g, '').tri
  * files: { texts: Map(path -> string), images: Map(path -> {w,h}) }
  * Returns pages with `src` (Typst), plus everything the interface shows.
  */
-export function compose(text, files, { path = '', version, imgPath = (p) => p } = {}) {
+export function compose(text, files, { path = '', version, format, cuts, imgPath = (p) => p } = {}) {
   const { texts, images } = files;
   const cache = new Map();
   const memo = (k, f) => { if (!cache.has(k)) cache.set(k, f()); return cache.get(k); };
@@ -92,7 +93,10 @@ export function compose(text, files, { path = '', version, imgPath = (p) => p } 
   }));
   const bare = (list) => list.map(({ path: _, ...l }) => l), logos = [...logosFor(theme.mode)];
   const wide = String(meta.aspect ?? '16:9') !== '4:3';
-  const size = { w: wide ? 960 : 720, h: 540 };
+  // a talk is made for a laptop or for a phone; the other one is arranged from the same text
+  const main = String(meta.format ?? 'laptop').toLowerCase() === 'phone' ? 'phone' : 'laptop', shown = format ?? main, derived = shown !== main, tall = shown === 'phone';
+  const size = tall ? { w: 540, h: 960 } : { w: wide ? 960 : 720, h: 540 };
+  if (tall) Object.assign(theme, { pad: Math.min(theme.pad, 38), bodySize: Math.round(theme.bodySize * 1.18), capSize: Math.round(theme.capSize * 1.16), footSize: 16 });
   const { label, known, ...tt } = theme;
   const T = lit({ ...tt, ...size, logos: bare(logos), 'logo-every': meta['logo-every'] === true, lang: String(meta.lang ?? 'en') });
   const prelude = `#import "/lib.typ": *\n#let t = ${T}\n`;
@@ -121,29 +125,32 @@ export function compose(text, files, { path = '', version, imgPath = (p) => p } 
     const texts4check = [];
 
     const drawFig = (it, f, marks, cap) => {
+      const alone = it.crop && !marks.length && !it.inset && !it.zoom && !it.panel && !it.shown && !/\.svg$/i.test(f.path); // only then the rest of the picture can be cut away for good
       const v = figureView(it, f, marks, (t) => problem(t, it.line));
       const fc = (p.from?.credits ?? deck.credits), cr = fc[it.ref.toLowerCase()] ?? fc[f.name.toLowerCase()] ?? f.credit;
       if (cr && !credits.some((c) => c.md === cr)) credits.push({ md: cr, word: it.photo ? `Photo${it.nth ? ` ${it.nth}` : ''}` : 'Figure' });
-      imgs.push({ path: f.path, ref: it.ref, w: f.w, h: f.h, credit: !!cr, line: it.line, photo: !!it.photo, behind: !!it.behind });
+      imgs.push({ path: f.path, ref: it.ref, w: f.w, h: f.h, credit: !!cr, line: it.line, photo: !!it.photo, behind: !!it.behind, n: it.n ?? 0, crop: it.crop ?? null, cut: alone ? { key: cutKey(f.path, v.view), ...v.view } : null, canCrop: !it.panel && !it.zoom && !it.shown && !it.inset, shape: it.shape ?? null, talk: !!it.talk });
+      const cut = alone && cuts?.get(cutKey(f.path, v.view));
+      if (cut) { v.view = { x: 0, y: 0, w: 100, h: 100 }; f = { ...f, w: cut.w, h: cut.h }; }
       return {
-        k: 'fig', src: imgPath(f.path), id: imgs.length - 1, iw: f.w, ih: f.h, v: box(v.view), inset: v.inset && box(v.inset), hide: v.hide.map(box), fade: v.fade.map(box), keep: v.keep.map(box),
+        k: 'fig', src: cut ? cut.src : imgPath(f.path), id: imgs.length - 1, iw: f.w, ih: f.h, v: box(v.view), inset: v.inset && box(v.inset), hide: v.hide.map(box), fade: v.fade.map(box), keep: v.keep.map(box),
         marks: v.marks.map((m) => ({ m: m.mark, p: m.pts.map((q) => [q.x, q.y]), r: m.r, w: m.w, h: m.h, text: m.text ? I(m.text) : null, c: m.color && m.color !== 'accent' ? m.color : null })),
-        side: it.side ?? null, width: it.width ?? null, cap: cap ? I(cap) : null, focus: it.focus ? [it.focus.x, it.focus.y] : it.photo ? [50, 42] : null,
+        side: it.side ?? null, width: it.width ?? null, cap: cap ? I(cap) : null, focus: it.crop ? null : it.focus ? [it.focus.x, it.focus.y] : it.photo ? [50, 42] : null,
       };
     };
     // One photo is a figure that fills the slide, so marks, builds and credits work on it. Several become a collage.
     p.items = p.items.flatMap((i) => {
       if (i.k !== 'photos') return [i];
       const { list, caption } = photoList(i, (q) => !!fig(q, from));
-      if (i.side2) return list.map((x) => ({ k: 'fig', ref: x.ref, marks: [], caption: x.caption ?? caption, line: i.line, side2: i.side2, photo: true }));
+      if (i.side2) return list.map((x) => ({ k: 'fig', ref: x.ref, marks: [], caption: x.caption ?? caption, line: i.line, side2: i.side2, photo: true, crop: x.crop, n: x.n }));
       if (list.length > 1) return [{ ...i, list, caption }];
-      return [{ k: 'fig', ref: list[0].ref, marks: [], focus: list[0].at, caption, line: i.line, photo: true, full: true, half: i.side, at: i.at, whole: i.whole }];
+      return [{ k: 'fig', ref: list[0].ref, marks: [], focus: list[0].at, crop: list[0].crop, n: list[0].n, caption, line: i.line, photo: true, full: true, half: i.side, at: i.at, whole: i.whole }];
     });
     const parts = (items) => {
       const out = [];
       for (let i = 0; i < items.length; i++) {
         const it = items[i];
-        if (it.k === 'text') { out.push({ k: 'text', body: content(block(it.md, cx)) }); texts4check.push(it.md); }
+        if (it.k === 'text') { out.push({ k: 'text', body: content(block(it.md, cx)), wide: /^\s*\|/m.test(it.md) }); texts4check.push(it.md); }
         else if (it.k === 'eq') {
           let body;
           try { body = `$ ${math(it.tex, mathLang)} $`; } catch (e) { problem(`Equation not understood: ${e.message}`, it.line); body = `#raw(${str(it.tex)}, block: true)`; }
@@ -173,31 +180,44 @@ export function compose(text, files, { path = '', version, imgPath = (p) => p } 
     const opening = get('title') || get('section');
     let photos = vis.find((i) => i.k === 'photos' || (i.k === 'fig' && (i.full || i.half || p.layout === 'full')));
     if (opening && photos && !photos.half && !photos.side) { // a title never competes with a photo: one goes behind it, several beside it
-      if (photos.k === 'fig') { bg = { mode: 'dark', ...bg, photo: photos.ref, at: photos.focus, line: photos.line }; vis = vis.filter((i) => i !== photos); photos = null; } else photos.side = 'right';
+      if (photos.k === 'fig') { bg = { mode: 'dark', ...bg, photo: photos.ref, at: photos.focus, crop: photos.crop, line: photos.line, n: photos.n }; vis = vis.filter((i) => i !== photos); photos = null; } else photos.side = 'right';
     }
+    const setting = (own, all, ok) => { const v = own ?? String(all ?? '').toLowerCase(); return v === 'normal' || !ok.includes(v) ? null : v; };
+    const words = setting(p.text, meta.text, ['dark', 'light', 'none']);
     if (bg) {
       const bf = bg.photo ? fig(bg.photo, from) : null;
       if (bg.photo && !bf) problem(`Background "${bg.photo}" is not a photo in this folder, nor a colour. Colours: ${TINTS.join(', ')}, dark, light, accent, or like #0a2540`, bg.line ?? p.line);
       else {
+        if (bf && words) { // words with their own background need no veil; bare words take the colour that shows
+          const over = inkOver(bf.tone, bg.crop ?? { x: 0, y: 0, w: 100, h: 100 });
+          if (words === 'none' && over.worst < 3) problem('Some words may be hard to read on this photo. Try /text dark or /text light.', bg.line ?? p.line);
+          bg = { shade: 0, ...bg, talk: bg === backAll, mode: words === 'none' ? (over.ink === '#ffffff' ? 'dark' : 'light') : bg.mode };
+        }
         const { veil, ...look } = backgroundLook(meta, inst, theme, bg, vis.some((i) => ['text', 'eq', 'code'].includes(i.k)));
         if (look.mode !== theme.mode && logoDark.length) { const l = logosFor(look.mode); look.logos = bare(l); for (const x of l) if (!logos.some((y) => y.path === x.path)) logos.push(x); }
         a.look = { ...look, solid: [] };
-        if (bf) a.back = { fig: drawFig({ ref: bg.photo, focus: bg.at, photo: true, behind: true, line: bg.line ?? p.line }, bf, [], null), veil };
+        if (bf) a.back = { fig: drawFig({ ref: bg.photo, focus: bg.at, crop: bg.crop, n: bg.n, shape: size.w / size.h, talk: bg === backAll || bg.talk, photo: true, behind: true, line: bg.line ?? p.line }, bf, [], null), veil };
       }
     }
+    if (words && words !== 'none') a.words = wordsLook(meta, inst, words, a.back ? null : a.look?.bg ?? theme.bg);
+    if (p.captions) a.look = { ...a.look, ...captionLook(theme.id, setting(p.captions, '', Object.keys(CAPTIONS)) ?? pickTheme(meta, inst).captions) };
+    const capStyle = a.look?.captions ?? theme.captions;
     // photos that run to the edges, over the whole slide or one half of it
     if (photos) {
       const end = vis.indexOf(photos), rest = vis.filter((i, n) => i !== photos && !(n > end && ['caption', 'mark'].includes(i.k))), side = photos.half ?? photos.side ?? null;
       const cap = vis.findLast((i, n) => n > end && i.k === 'caption')?.md ?? photos.caption;
-      const list = photos.k === 'fig' ? [{ ...photos, caption: null }] : photos.list.map((x, n) => ({ nth: n + 1, k: 'fig', ref: x.ref, marks: [], focus: x.at, caption: x.caption, line: photos.line, photo: true }));
+      const list = photos.k === 'fig' ? [{ ...photos, caption: null }] : photos.list.map((x, n) => ({ nth: n + 1, k: 'fig', ref: x.ref, marks: [], focus: x.at, crop: x.crop, n: x.n, caption: x.caption, line: photos.line, photo: true }));
       const figs = list.flatMap((it) => {
         const f = fig(it.ref, from); if (!f) { problem(`Photo "${it.ref}" was not found in this folder`, it.line); return []; }
-        return [drawFig(it, f, photos.k === 'fig' ? vis.filter((i, n) => n > end && i.k === 'mark') : [], it.caption)];
+        return [drawFig(list.length > 1 ? it : { ...it, shape: (size.w * (side && !tall ? 0.5 : 1)) / (size.h * (side && tall ? 0.5 : 1)) }, f, photos.k === 'fig' ? vis.filter((i, n) => n > end && i.k === 'mark') : [], it.caption)];
       });
       if (figs.length) {
-        const area = (size.w * (side ? 0.5 : 1)) / size.h, shape = (f) => (f.v[2] * f.iw) / (f.v[3] * f.ih);
-        if (figs.length === 1 && !photos.whole && !photos.focus) { const s = shape(figs[0]) / area, seen = Math.min(s, 1 / s); if (seen < 0.5) problem(`Only ${Math.round(seen * 100)}% of ${photos.ref ?? figs[0].src} fits here. ${side || s > 1 ? 'Add "whole" to show all of it.' : 'Add "right" to put it beside the text, or "whole" to show all of it.'}`, photos.line); }
-        a.plate = { figs, cells: arrange(figs.map(shape), area), side, cap: cap ? I(cap) : null, top: photos.at === 'top', photo: photos.k === 'photos' || !!photos.photo, whole: !!photos.whole };
+        const area = (size.w * (side && !tall ? 0.5 : 1)) / (size.h * (side && tall ? 0.5 : 1)), shape = (f) => (f.v[2] * f.iw) / (f.v[3] * f.ih);
+        let whole = !!photos.whole;
+        if (figs.length === 1 && !whole) { const s = shape(figs[0]) / area, seen = Math.min(s, 1 / s); if (derived && seen < 0.6) whole = true; else if (seen < 0.5 && !photos.focus && !photos.crop) problem(`Only ${Math.round(seen * 100)}% of ${photos.ref ?? figs[0].src} fits here. ${side || s > 1 ? 'Add "whole" to show all of it.' : 'Add "right" to put it beside the text, or "whole" to show all of it.'}`, photos.line); }
+        a.plate = { figs, cells: arrange(figs.map(shape), area), side, cap: cap ? I(cap) : null, top: photos.at === 'top', photo: photos.k === 'photos' || !!photos.photo, whole,
+          head: words };
+        if (capStyle === 'none') inkCaptions(a.plate, area, list.map((it) => fig(it.ref, from)?.tone), problem, photos.line);
         if (!side && rest.length) problem('Other content does not fit beside photos that fill the slide. Add "left" or "right" to /photos.', photos.line);
         vis = rest;
       } else { vis = vis.filter((i) => i !== photos); vis.push({ k: 'fig', ref: photos.ref ?? list[0].ref, marks: [], line: photos.line }); }
@@ -241,34 +261,64 @@ export function compose(text, files, { path = '', version, imgPath = (p) => p } 
     if (src) foot.push(content('Source: ' + inline(src.md, cx)));
     for (const c of credits) foot.push(content(`${c.word}: ` + inline(c.md, { ...cx, cite: (k) => (bib.get(k) ? `#str(${str(shortCite(bib.get(k)))});` : cite(k, true)) })));
     a.foot = foot;
+    a.long = longest(a.kind === 'title' ? heads[0]?.md ?? (get('title').md || String(meta.title ?? '')) : get('section')?.md ?? heads[0]?.md ?? '');
     a.n = numbers === 'off' || numbers === 'none' || numbers === 'false' || p.n === null ? null : numbers === 'plain' ? String(p.n) : `${p.n} / ${R.total}`;
     a.progress = meta.progress === true && !p.backup ? Math.round(p.progress * 1000) / 1000 : null;
     p.args = Object.entries(a).filter(([, v]) => v !== undefined).map(([k, v]) => `${k}: ${lit(v)}`).join(', ');
     p.src = `${prelude}#show: setup.with(t)\n#slide-page(t, ${p.args})\n`;
+    p.look = { words: words ?? 'normal', captions: capStyle, hasWords: a.kind !== 'full' || !!a.head, hasCaptions: !!a.plate?.cap || !!a.plate?.figs.some((f) => f.cap) || [...(a.parts ?? []), ...(a.left?.parts ?? []), ...(a.right?.parts ?? [])].some((x) => x.k === 'fig' && x.cap), overPhoto: !!a.back || a.kind === 'full' };
     p.kind = a.kind; p.imgs = imgs; p.own = own; p.hasSource = !!src || nums.size > 0 || credits.length > 0; p.citeErr = citeErr;
     p.words = texts4check.filter(Boolean).join(' ').split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
     p.seconds = pageSeconds(p, +meta.wpm || 130);
-    const h = heads[0]?.md ?? get('section')?.md ?? (get('title') ? String(meta.title ?? 'Title') : get('outline') ? 'Outline' : get('references') ? 'References' : p.items.find((i) => i.k === 'big')?.md ?? p.items.find((i) => i.k === 'fig')?.ref ?? '');
+    const h = heads[0]?.md ?? get('section')?.md ?? (get('title') ? String(meta.title ?? 'Title') : get('outline') ? 'Outline' : get('references') ? 'References' : p.items.find((i) => i.k === 'big')?.md ?? p.items.find((i) => i.k === 'fig')?.caption ?? p.items.find((i) => i.k === 'fig')?.ref ?? (get('photos') ? photoList(get('photos'), (q) => !!fig(q, from)).caption : null) ?? '');
     p.title = plain(h);
   }
 
   const notesCx = { mathLang, cite: (k, nar) => { const e = cited.get(k) ?? bibFor(dirname(path), meta).get(k); return e ? `#str(${str(nar ? shortCite(e) : `(${shortCite(e, true)})`)});` : escMiss(k); } };
   const escMiss = (k) => `#miss(${str('@' + k)});`;
   const slidesDoc = () => `${prelude}#show: setup.with(t)\n#set document(title: ${str(plain(String(meta.title ?? stem(path))))}, author: ${lit([meta.author ?? []].flat().map(String))})\n` + pages.map((p) => `#slide-page(t, ${p.args})`).join('\n');
+  /** For the phone in your hand: the slide as the audience sees it, your words below it. One page per click. */
+  const pocketDoc = () => {
+    const dark = pickTheme({ ...meta, mode: 'dark', background: undefined, text: undefined, muted: undefined }, inst), min = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+    const { bg, ink, muted: soft, accent, line, hl } = dark;
+    let at = 0, last = [], group = null;
+    const body = pages.map((p, i) => {
+      const own = p.notes.some((n) => n.trim()), again = !own && p.group === group; // a step without words of its own keeps the ones being said
+      if (own) last = p.notes; else if (!again) last = [];
+      group = p.group;
+      const next = pages[i + 1], from = min(at); if (!p.backup) at += p.seconds;
+      return `#pocket-page(t, (${p.args}), [${note(last)}], paper: paper, i: ${i}, old: ${again}, n: ${str(p.backup ? 'Backup' : p.n === null ? '' : `${p.n} / ${R.total}`)}, at: ${str(p.backup ? '' : from)}, next: ${next ? str(next.group === p.group ? 'Next step' : next.title ? `Next: ${next.title}` : 'Next slide') : 'none'})`;
+    });
+    return `${prelude}#let paper = ${lit({ bg, ink, muted: soft, accent, line, hl })}\n#set document(title: ${str(plain(String(meta.title ?? stem(path))))})\n` + body.join('\n');
+  };
+  const note = (ls) => ls.join('\n').split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean).map((x) => `#par[${inline(x.replace(/\n/g, ' '), notesCx)}]`).join('\n');
   const handoutDoc = () => {
     // reveals and builds collapse to their last step, with all their notes together
     const groups = [];
     for (const p of pages) { const g = groups.at(-1); if (g && g.key === p.group) { g.p = p; g.notes.push(...p.notes, ''); } else groups.push({ key: p.group, p, notes: [...p.notes, ''] }); }
-    const note = (ls) => ls.join('\n').split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean).map((x) => `#par[${inline(x.replace(/\n/g, ' '), notesCx)}]`).join('\n');
     return `${prelude}#show: handout-setup.with(t, title: ${str(plain(String(meta.title ?? stem(path))))}, who: ${str(plain([meta.author ?? ''].flat().join(', ')))})\n`
       + groups.map((g) => `#handout-item(t, (${g.p.args}), [${note(g.notes)}])`).join('\n');
   };
   const minutes = +meta.minutes || null;
   const seconds = pages.filter((p) => !p.backup).reduce((s, p) => s + p.seconds, 0);
   const problems = [...R.problems, ...fileProblems, ...pages.flatMap((p) => p.own)];
-  return { meta, theme, inst, size, pages, total: R.total, sections: R.sections, tags: R.tags, version: R.version, problems, seconds, minutes, refs, slidesDoc, handoutDoc, logos, needs: [...needs], bib: bibFor(dirname(path), meta) };
+  return { meta, theme, inst, size, pages, total: R.total, sections: R.sections, tags: R.tags, version: R.version, problems, seconds, minutes, refs, slidesDoc, handoutDoc, pocketDoc, format: shown, main, logos, needs: [...needs], bib: bibFor(dirname(path), meta) };
 }
 
+/** Names one cut-out of a picture. The page makes these before a PDF, so that what was cropped away is not in it. */
+export const cutKey = (path, r) => `${path}|${r.x},${r.y},${r.w},${r.h}`;
+const longest = (md) => plain(md).split(/[\s\-\u2013/]+/).reduce((a, b) => (b.length > a.length ? b : a), '') || null;
+/** Captions without a background: white or black for each, from the brightness of the photo under it. */
+function inkCaptions(plate, area, tones, problem, line) {
+  const under = (f, c, tone, x1) => {
+    const [x, y, w, h] = f.v, want = (area * c[2]) / c[3], is = (w * f.iw) / (h * f.ih), k = plate.whole ? 1 : Math.min(is / want, want / is), nw = !plate.whole && is > want ? w * k : w, nh = !plate.whole && is <= want ? h * k : h;
+    const [fx, fy] = f.focus ?? [x + w / 2, y + h / 2], cl = (v, a, b) => Math.max(a, Math.min(b, v)), X = cl(fx - nw / 2, x, x + w - nw), Y = cl(fy - nh / 2, y, y + h - nh);
+    return inkOver(tone, { x: X, y: plate.top ? Y : Y + nh * 0.84, w: nw * x1, h: nh * 0.16 });
+  };
+  const say = (r) => { if (r.worst < 3) problem('A caption may be hard to read on this photo. Try /captions dark or /captions light.', line); return r.ink; };
+  plate.figs.forEach((f, i) => { if (f.cap) f.ink = say(under(f, plate.cells[i], tones[i], 0.7)); });
+  if (plate.cap) { const i = plate.cells.findIndex((c) => c[0] < 0.01 && (plate.top ? c[1] < 0.01 : c[1] + c[3] > 0.99)); plate.ink = say(under(plate.figs[Math.max(0, i)], plate.cells[Math.max(0, i)], tones[Math.max(0, i)], 0.7)); }
+}
 const box = (r) => [r.x, r.y, r.w, r.h];
 function headings(pages) {
   const seen = new Set(), out = [];

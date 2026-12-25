@@ -48,8 +48,8 @@ export function findFigure(ref, dir, images, defs) {
     ?? by((p) => stem(p).toLowerCase() === low) ?? by((p) => new RegExp(`^${esc(low)}[ _.-]`).test(stem(p).toLowerCase()));
   if (!path) return null;
   def ??= [...defs.values()].find((d) => d.file && basename(d.file).toLowerCase() === basename(path).toLowerCase());
-  const { w, h } = images.get(path) ?? {}; // null until the size has been read
-  return { path, w: w || 1600, h: h || 1000, unsized: !w, name: def?.name ?? ref, credit: def?.credit, panels: def?.panels ?? {} };
+  const { w, h, tone } = images.get(path) ?? {}; // null until the size has been read
+  return { path, tone, w: w || 1600, h: h || 1000, unsized: !w, name: def?.name ?? ref, credit: def?.credit, panels: def?.panels ?? {} };
 }
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const dist = (p, dir) => { const d = dirname(p); return d === dir ? 0 : d.startsWith(dir ? dir + '/' : '') ? 1 : 2; };

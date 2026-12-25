@@ -22,12 +22,15 @@ const SECTIONS = [
   ]],
   ['Photos', [
     ['/photos camp "Caption"', 'One photo over the whole slide', line('/photos '), /^\/photos?\b/i], ['/photos camp drill ship', 'Several become a collage', line('/photos ')],
-    ['/photos camp "A" drill "B"', 'A caption for each', line('/photos ')], ['/photos camp right', 'Photo to the edge, text beside it', line('/photos ')], ['/photos camp 30,60', 'Keep this spot in view when trimmed', line('/photos ')], ['/photos camp whole', 'Show all of it, untrimmed', line('/photos ')],
+    ['/photos camp "A" drill "B"', 'A caption for each', line('/photos ')], ['/photos camp right', 'Photo to the edge, text beside it', line('/photos ')], ['/photos camp 30,60', 'Keep this spot in view when trimmed', line('/photos ')], ['/photos camp whole', 'Show all of it, untrimmed', line('/photos ')], ['/photos camp crop 10,20 60x50', 'Only this part. The Crop button writes it', line('/photos ')],
     ['/caption text', 'Caption for all of them', line('/caption '), /^\/caption\b/i],
   ]],
   ['Background', [
     ['/background ice', 'Also moss, sand, clay, plum, slate', line('/background '), /^\/background\b/i], ['/background dark ice', 'Dark, or light', line('/background dark ')], ['/background #0a2540', 'Any colour', line('/background #')], ['/background camp', 'A photo behind the text', line('/background ')],
     ['/background ice from here', 'This slide and all after it', line('/background ice from here')], ['/background normal', 'Back to the template', line('/background normal')],
+  ]],
+  ['Behind the words', [
+    ['/text dark', 'Words on a dark box. Also light, none, normal', line('/text dark'), /^\/text\b/i], ['/captions light', 'The same for the captions', line('/captions light'), /^\/captions\b/i],
   ]],
   ['Figures', [
     ['/fig Fig2', 'Place and fit a figure', line('/fig '), /^\/fig\b/i], ['/fig Fig2 panel b', 'One panel of it', line('/fig ')], ['/fig Fig2 reveal a b c', 'Panels one after another', line('/fig ')], ['/fig Fig2 zoom 60,50 30x30', 'Enlarge a part', line('/fig ')], ['/fig Fig2 inset 60,50 30x30', 'The whole, with a part enlarged', line('/fig ')],
@@ -42,7 +45,7 @@ export class Guide {
   /** onUse(how) puts an entry into the text; onClose hides the panel */
   constructor({ onUse, onClose }) {
     this.rows = [];
-    this.list = h('div.glist', {}, SECTIONS.map(([name, items, look], i) => h('details', { open: i < 5 }, h('summary', {}, name), items.map(([sample, about, how, is, key]) => {
+    this.list = h('div.glist', {}, SECTIONS.map(([name, items, look], i) => h('details', { open: i < 6 }, h('summary', {}, name), items.map(([sample, about, how, is, key]) => {
       const el = h('button.grow' + (look ? '.' + look : ''), { type: 'button', disabled: !how, onclick: () => onUse(how) }, h('code', {}, sample), key && h('kbd', {}, key), h('span', {}, about));
       if (is) this.rows.push({ is, el }); return el;
     }))));

@@ -92,6 +92,7 @@ function completions(ctx) {
     if (/^\/dim\s+(except\s+)?\S*$/i.test(before)) return { from: word(/\S*/).from, options: [opt('except', 'fade everything else'), ...ctx().figures.flatMap((f) => f.panels).filter((x, i, a) => a.indexOf(x) === i).map((p) => opt(p, 'panel'))] };
     if (/^\/drop\s+\S*$/i.test(before)) return { from: word(/\S*/).from, options: ['marks', 'text', 'heading', 'fig', 'photos', 'source', 'last', 'circle', 'arrow', 'dim'].map((x) => opt(x)) };
     if (/^\/layout\s+\S*$/i.test(before)) return { from: word(/\S*/).from, options: ['statement', 'content', 'full', 'big'].map((x) => opt(x)) };
+    if (/^\/(text|captions)\s+\S*$/i.test(before)) return { from: word(/\S*/).from, options: [opt('dark', 'on a dark background'), opt('light', 'on a light background'), opt('none', 'no background'), opt('normal', 'as the template')] };
     if (/^\/tags\s+/i.test(before)) return { from: word(/\S*/).from, options: ctx().tags.map((x) => opt(x, 'version')) };
     if (/^-{3,}\s+\S*$/.test(before)) return { from: word(/\S*/).from, options: [opt('again', 'repeat the slide before'), opt('build', 'repeat it with the change below'), opt('backup', 'from here on: backup slides, no numbers')] };
     if (/^template:\s*\S*$/.test(before)) return { from: word(/\S*/).from, options: Object.entries(THEMES).map(([k, t]) => opt(k, t.label)) };
@@ -201,11 +202,12 @@ export function createEditor(parent, { onChange, onCursor, onFiles, ctx }) {
       const l = doc.line(from + 1), sep = /^-{3,}/.test(l.text); // below the line that starts the slide; the first slide has none
       view.dispatch({ changes: sep ? { from: l.to, insert: '\n' + text } : { from: l.from, insert: text + '\n' }, userEvent: 'input' });
     },
+    setLine(line, f) { const l = view.state.doc.line(line + 1), t = f(l.text); if (t !== l.text) view.dispatch({ changes: { from: l.from, to: l.to, insert: t }, userEvent: 'input' }); },
     dropMeta(key) { const doc = view.state.doc; for (let n = 2; n <= doc.lines && !/^---\s*$/.test(doc.line(n).text); n++) { const l = doc.line(n); if (l.text.startsWith(key + ':')) { view.dispatch({ changes: { from: l.from, to: l.to + 1 }, userEvent: 'input' }); return; } } },
     setMeta(key, value) { // changes one line of the settings at the top
       const lines = view.state.doc.toString().split('\n'); let end = -1;
       if (/^---\s*$/.test(lines[0])) end = lines.findIndex((l, i) => i > 0 && /^---\s*$/.test(l));
-      const line = `${key}: ${/^#/.test(value) ? JSON.stringify(value) : value}`;
+      const line = `${key}: ${/^#|"/.test(value) ? JSON.stringify(value) : value}`;
       if (end < 0 || !/^[\w-]+\s*:/.test(lines[1] ?? '')) { view.dispatch({ changes: { from: 0, insert: `---\n${line}\n---\n` }, userEvent: 'input' }); return; }
       const at = lines.findIndex((l, i) => i > 0 && i < end && l.startsWith(key + ':'));
       const doc = view.state.doc;

@@ -2,6 +2,7 @@
 // Copies are kept in IndexedDB, so a folder opens quickly the second time.
 import { openDB } from '../store/idb.js';
 import { jpegSize } from '../core/jpeg.js';
+import { toneOf } from '../core/tone.js';
 
 export const LIGHT = 1600; // longest side of a preview copy, in pixels
 const db = openDB();
@@ -41,9 +42,13 @@ async function work() {
     const { path, file, size, key } = queue.shift();
     try {
       const store = await db;
-      let blob = (await store.get('light', key))?.blob;
-      if (blob === undefined) { blob = await lightCopy(file, size); await store.put('light', { blob, at: Date.now() }, key); }
-      self.postMessage({ t: 'light', path, blob });
+      let { blob, tone } = (await store.get('light', key)) ?? {};
+      if (blob === undefined || tone === undefined) {
+        if (blob === undefined) blob = await lightCopy(file, size);
+        if (/\.svg$/i.test(file.name)) tone = null; else { const b = await createImageBitmap(blob ?? file, { resizeWidth: 64, resizeHeight: 64, resizeQuality: 'medium' }); tone = toneOf(b); b.close(); }
+        await store.put('light', { blob, tone, at: Date.now() }, key);
+      }
+      self.postMessage({ t: 'light', path, blob, tone });
     } catch (e) { self.postMessage({ t: 'light', path, blob: null, error: String(e?.message ?? e) }); }
   }
   busy = false;

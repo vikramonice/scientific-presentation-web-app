@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseDeck, parseFig, parseMark, parseTime, parsePhotos, photoList, parseBackground, TINTS } from '../src/core/parse.js';
+import { parseDeck, parseFig, parseMark, parseTime, parsePhotos, photoList, parseBackground, withCrop, TINTS } from '../src/core/parse.js';
 import { buildPages, wordCount } from '../src/core/expand.js';
 import { parseBib, shortCite, footCite, fullCite } from '../src/core/bib.js';
 import { inline, block, math } from '../src/core/inline.js';
@@ -8,6 +8,7 @@ import { parseFigures, writeFigures, findFigure, figureView, detectPanels } from
 import { compose } from '../src/core/emit.js';
 import { THEMES, pickTheme, contrast, tintOf, backgroundLook } from '../src/core/themes.js';
 import { arrange } from '../src/core/collage.js';
+import { inkOver, GRID } from '../src/core/tone.js';
 import { jpegSize, withoutTraces } from '../src/core/jpeg.js';
 
 const cx = { cite: (k, n) => (n ? `<${k}>` : `^${k}^`), problem() {}, mathLang: 'latex' };
@@ -183,7 +184,7 @@ const PIX = { 'camp.jpg': { w: 1500, h: 1000 }, 'drill.jpg': { w: 800, h: 1000 }
 const one = (md, i = 0, meta = '') => { const d = compose(`---\ntemplate: quiet\n${meta}---\n${md}`, files({}, PIX), { path: 't.md' }); return { ...d, p: d.pages[i], src: d.pages[i].src }; };
 test('photos: names, captions, quotes and options', () => {
   const has = (n) => ['my ship'].includes(n), list = (s) => photoList(parsePhotos(s), has);
-  assert.deepEqual(list('camp "Our camp"'), { list: [{ ref: 'camp', at: undefined }], caption: 'Our camp' });
+  assert.deepEqual(list('camp "Our camp"'), { list: [{ ref: 'camp', at: undefined, crop: undefined, n: 0 }], caption: 'Our camp' });
   assert.deepEqual(list('camp, "my ship" drill "All"').list.map((x) => x.ref), ['camp', 'my ship', 'drill']);
   assert.equal(list('camp drill "All"').caption, 'All');
   const each = list('camp "A" drill "B"'); assert.deepEqual(each.list.map((x) => x.caption), ['A', 'B']); assert.equal(each.caption, undefined);
@@ -237,3 +238,42 @@ test('phone photos: turned upright, and freed of place and device', () => {
   assert.doesNotMatch(String.fromCharCode(...bare), /CAM/); assert.deepEqual([...bare.slice(-17)], [...jpg.slice(-17)]); assert.equal(withoutTraces(bare).length, bare.length);
 });
 test('a caption may lie on a photo, never on a figure', () => { assert.match(one('/fig camp full "W"').src, /photo: false/); assert.match(one('/photos camp "W"').src, /photo: true/); });
+
+// ---- words with a background, crops, laptop and phone ----
+test('words and captions get their own background, one slide or the whole talk', () => {
+  const a = one('## Hi\n/background camp\n/text dark\n> more'); assert.match(a.src, /words: \(box: /); assert.match(a.src, /veil: 0[,)]/); assert.deepEqual(a.problems, []);
+  assert.doesNotMatch(one('## Hi\n/background camp\n> more').src, /veil: 0[,)]/);
+  const c = one('/photos camp "W"\n/captions light'); assert.match(c.src, /captions: "light", capbox: \(bg:/); assert.equal(c.p.look.captions, 'light');
+  assert.match(one('/photos camp "W"\n/captions dark\n--- build\n/caption More', 1).src, /captions: "dark"/);
+  const t = 'text: dark\ncaptions: light\n', w = one('## Hi\n> a\n---\n## Ho\n/text normal\n> b', 0, t); assert.match(w.src, /words: \(box/); assert.doesNotMatch(w.pages[1].src, /words: \(box/);
+  assert.match(one('# A\n/text blue').problems[0].text, /needs one of: dark, light, none, normal/);
+  for (const template of Object.keys(THEMES)) for (const on of ['dark', 'light']) { const m = /words: \(box: rgb\("(#\w+)"\), ink: rgb\("(#\w+)"\), muted: rgb\("(#\w+)"\)/.exec(one(`## Hi\n/text ${on}\n> x`, 0, `template: ${template}\n`).src); assert.ok(contrast(m[1], m[2]) > 7 && contrast(m[1], m[3]) > 4.4, `${template} ${on}`); }
+});
+test('words without a background are white or black, whichever the photo allows', () => {
+  const snow = Array(GRID * GRID).fill(0.9), night = Array(GRID * GRID).fill(0.02), half = snow.map((v, i) => (i < 32 ? 0.02 : 0.9));
+  assert.equal(inkOver(snow, { x: 0, y: 0, w: 100, h: 100 }).ink, '#111111'); assert.equal(inkOver(night, { x: 0, y: 0, w: 100, h: 100 }).ink, '#ffffff'); assert.ok(inkOver(half, { x: 0, y: 0, w: 100, h: 100 }).worst < 3);
+  assert.equal(inkOver(half, { x: 0, y: 85, w: 60, h: 15 }).ink, '#111111'); assert.equal(inkOver(null, { x: 0, y: 0, w: 1, h: 1 }).ink, '#ffffff');
+  const d = compose('/photos camp "W"\n/captions none\n---\n# A\n/background camp\n/text none', files({}, { 'camp.jpg': { w: 1500, h: 1000, tone: half } }), { path: 't.md' });
+  assert.match(d.pages[0].src, /ink: "?(rgb\(")?#111111/); assert.match(d.problems.map((p) => p.text).join(), /hard to read/);
+});
+test('a crop is written into the line and read back', () => {
+  const r = { x: 10, y: 20, w: 60, h: 50 };
+  assert.equal(withCrop('/photos camp "Our camp"', 0, r), '/photos camp crop 10,20 60x50 "Our camp"');
+  assert.equal(withCrop('/photos camp 30,60 drill "B" right', 1, r), '/photos camp 30,60 drill crop 10,20 60x50 "B" right');
+  assert.equal(withCrop('/photos camp crop 1,2 30x40 "A" whole', 0, null), '/photos camp "A" whole');
+  assert.equal(withCrop('/background dark "my ship" 40% from here', 0, r), '/background dark "my ship" crop 10,20 60x50 40% from here');
+  assert.equal(withCrop(withCrop('/fig camp left', 0, r), 0, { ...r, x: 0 }), '/fig camp left crop 0,20 60x50');
+  for (const md of ['/photos camp crop 10,20 60x50 "W"', '# A\n/background camp crop 10,20 60x50', '## A\n/fig camp crop 10,20 60x50\n/source x']) { const p = one(md); assert.match(p.src, /v: \(10, 20, 60, 50/); assert.deepEqual(p.p.imgs[0].cut, { key: 'camp.jpg|10,20,60,50', ...r }); assert.deepEqual(p.problems, []); }
+  assert.equal(one('/fig camp crop 10,20 60x50\n/circle 30,40 5').p.imgs[0].cut, null); // marks count from the whole picture
+});
+test('one text, two shapes: the other one never changes the main one', () => {
+  const md = '## Hi\n/photos camp right\n> text\n---\n/photos camp "W"\n---\n## Two\n/left A\n> - a\n/right B\n> - b', get = (o, meta = '') => compose(`---\ntemplate: quiet\n${meta}---\n${md}`, files({}, PIX), { path: 't.md', ...o });
+  const a = get({}), b = get({ format: 'phone' }), c = get({}, 'format: phone\n');
+  assert.deepEqual([a.main, a.format, a.size.w], ['laptop', 'laptop', 960]); assert.deepEqual([b.main, b.format, b.size.w, b.size.h], ['laptop', 'phone', 540, 960]); assert.deepEqual([c.main, c.format], ['phone', 'phone']);
+  assert.match(b.pages[1].src, /whole: true/); assert.match(a.pages[1].src, /whole: false/); assert.match(c.pages[1].src, /whole: false/); assert.equal(get({ format: 'laptop' }, 'format: phone\n').size.w, 960);
+  assert.equal(get({}).pages[0].src, a.pages[0].src);
+});
+test('notes for the phone: one page a click, a step keeps the words being said', () => {
+  const s = one('# A\nSay this.\n--- build\n> more\n---\n# B').pocketDoc(), pages = s.split('#pocket-page(').slice(1);
+  assert.equal(pages.length, 3); assert.match(pages[0], /Say this[\s\S]*old: false[\s\S]*next: "Next step"/); assert.match(pages[1], /Say this[\s\S]*old: true[\s\S]*next: "Next: B"/); assert.doesNotMatch(pages[2], /Say this/); assert.match(pages[2], /next: none/);
+});
