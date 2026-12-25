@@ -1,0 +1,12 @@
+# Figure credits and panels, shared by every talk in this folder.
+# Panels are "left,top widthxheight" in percent of the figure.
+Radargram:
+  file: figures/Radargram.png
+  credit: Invented data, drawn for this example
+Seafloor:
+  file: figures/Seafloor.png
+  credit: Invented data, drawn for this example
+  panels:
+    a: 0,0 47x100
+    b: 56,0 44x49.5
+    c: 56,50 44x50

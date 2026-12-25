@@ -1,0 +1,4 @@
+Panels:
+  file: Panels_four.png
+  credit: Test data (2026)
+  panels: {a: "3,2 45x44", b: "52,2 45x44", c: "3,52 45x44", d: "52,52 45x44"}

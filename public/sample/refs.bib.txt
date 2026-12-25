@@ -1,0 +1,5 @@
+@article{dorschel2022,
+  author = {Dorschel, Boris and others},
+  title = {The {International Bathymetric Chart of the Southern Ocean} {Version} 2},
+  journal = {Scientific Data}, year = {2022}, volume = {9}, pages = {275}, doi = {10.1038/s41597-022-01366-7}
+}
