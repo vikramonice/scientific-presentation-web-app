@@ -25,12 +25,12 @@ export function checkTalk({ pages, theme, size, problems, seconds, minutes }, me
       if (!img) continue;
       const key = `${img.path}|${f.v}|${p.group}`;
       if (seen.has(key)) continue; seen.add(key);
-      if (!/\.svg$/i.test(img.path)) {
+      if (!/\.svg$/i.test(img.path) && !img.behind) {
         const have = Math.round((img.w * f.v[2]) / 100), need = Math.round((f.w / size.w) * LIMITS.screenPx), part = f.v[2] < 99 ? 'This part of ' : '';
         if (have < need * 0.5) add(i, 'error', 'figure', `${part}${img.ref} will look blurred: ${have} pixels wide where a full-HD projector shows ${need}`);
         else if (have < need * 0.8) add(i, 'warn', 'figure', `${part}${img.ref} will look soft: ${have} pixels wide where a full-HD projector shows ${need}`);
       }
-      if (!img.credit && !p.hasSource) add(i, 'warn', 'source', `${img.ref} has no source. Add /credit ${img.ref} once, or /source on this slide.`);
+      if (!img.credit && !img.photo && !p.hasSource) add(i, 'warn', 'source', `${img.ref} has no source. Add /credit ${img.ref} once, or /source on this slide.`);
     }
     if (!p.backup && last && p.seconds > LIMITS.slideSeconds) add(i, 'info', 'time', `About ${Math.round(p.seconds / 6) / 10} minutes on one slide. Could it be two?`);
   });

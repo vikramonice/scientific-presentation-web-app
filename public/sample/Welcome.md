@@ -11,6 +11,7 @@ minutes: 5
 bibliography: refs.bib
 ---
 /title
+/background Aurora
 
 This is a talk. Plain paragraphs like this one are what you say. They never show on a slide.
 
@@ -20,6 +21,16 @@ Lines with a mark at the start show on the slide: a heading, a quote mark, or a 
 # One idea per slide
 
 A slide with only a heading becomes a statement. You did not choose a layout, the content did.
+
+---
+/photos Camp "Main camp, three days after the storm"
+
+A photo fills the slide. Its caption follows the template: try another one under Style. These pictures are drawn, not real.
+
+---
+/photos Camp Drill "Ice edge" "Four weeks between the camp and the ice edge"
+
+Several photos become a collage. You only name them.
 
 ---
 /section A figure first
@@ -49,6 +60,7 @@ One image file, three steps. Panel a first, then b, then c.
 
 ---
 /big 210 m | deeper than the model, in this invented valley
+/background dark ice
 
 Big numbers get their own slide.
 

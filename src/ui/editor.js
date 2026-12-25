@@ -5,7 +5,7 @@ import { EditorState, StateEffect, StateField, RangeSetBuilder, Transaction } fr
 import { history, historyKeymap, defaultKeymap } from '@codemirror/commands';
 import { autocompletion, completionKeymap, acceptCompletion, startCompletion } from '@codemirror/autocomplete';
 import { search, searchKeymap } from '@codemirror/search';
-import { DIRECTIVES } from '../core/parse.js';
+import { DIRECTIVES, TINTS, isCommand } from '../core/parse.js';
 import { THEMES } from '../core/themes.js';
 
 const cls = (n) => Decoration.line({ class: 'l-' + n });
@@ -26,7 +26,7 @@ function classify(doc) {
     else if (/^(```|\$\$)/.test(b)) { out[i - 1] = 'show'; const m = b.slice(0, b[0] === '$' ? 2 : 3); if (b.length === m.length || !b.endsWith(m)) fence = m; } else if (/^#\s/.test(t)) out[i - 1] = 'h1';
     else if (/^#{2,3}\s/.test(t)) out[i - 1] = 'h2';
     else if (/^(>|\t| {4})/.test(t) || /^\s*\|.*\|\s*$/.test(t) || /^\s*!\[/.test(t)) out[i - 1] = 'show';
-    else { const m = /^\/([a-z]+)\b/i.exec(t); out[i - 1] = m && Object.hasOwn(DIRECTIVES, m[1].toLowerCase()) ? 'cmd' : 'note'; }
+    else { const m = /^\/([a-z]+)\b/i.exec(t); out[i - 1] = m && isCommand(m[1]) ? 'cmd' : 'note'; }
   }
   return out;
 }
@@ -82,12 +82,15 @@ function completions(ctx) {
       if (['panel', 'reveal', 'step'].includes(prev) || (/(panel|reveal|step)(\s+[a-z]\d?)+\s+\S*$/.test(before) && panels.length)) return panels.length ? { from: w.from, options: panels.map((p) => opt(p, 'panel')) } : null;
       return { from: w.from, options: [opt('panel', 'show one panel'), { ...opt('reveal', 'panels one after another'), apply: `reveal${panels.map((p) => ' ' + p).join('')}` }, { ...opt('step', 'one panel at a time'), apply: `step${panels.map((p) => ' ' + p).join('')}` }, opt('zoom', 'enlarge a detail: zoom 50,50 30x30'), opt('inset', 'whole figure with a detail beside it'), opt('crop', 'crop 0,0 50x50'), opt('full', 'fill the slide'), opt('left', 'figure on the left'), opt('right', 'figure on the right'), opt('width', 'width 60%')] };
     }
+    if ((m = /^\/photos?\s+(?:.*\s)?"?(\S*)$/i.exec(before)) && (before.match(/"/g)?.length ?? 0) % 2 === 0) { const w = word(/\S*/), any = /^\/photos?\s+\S+\s/i.test(before); return { from: w.from, options: [...ctx().figures.map((f) => ({ ...opt(f.name, f.detail), type: 'class', apply: /\s/.test(f.name) ? `"${f.name}"` : f.name })), ...(any ? [opt('right', 'photo on the right half'), opt('left', 'photo on the left half'), opt('whole', 'show all of it, untrimmed'), opt('top', 'caption at the top')] : [])], validFor: /^\S*$/ }; }
+    if (/^\/background\s+\S*$/i.test(before) || /^\/background\s+(dark|light)\s+\S*$/i.test(before)) return { from: word(/\S*/).from, options: [...TINTS.map((t) => opt(t, 'colour')), ...(/(dark|light)\s+\S*$/i.test(before) ? [] : [opt('dark', 'dark version'), opt('light', 'light version'), opt('accent', 'accent colour'), opt('normal', 'as the template')]), ...ctx().figures.map((f) => ({ ...opt(f.name, 'photo'), apply: /\s/.test(f.name) ? `"${f.name}"` : f.name }))] };
+    if (/^\/background\s+.*\s\S*$/i.test(before) && !/from here/i.test(before)) return { from: word(/\S*/).from, options: [opt('from here', 'this slide and all after it')] };
     if ((m = /^\/include\s+(.*)$/i.exec(before))) {
       const [talk, rest] = m[1].split('#'), from = line.from + before.length - (rest ?? talk).length;
       return { from, options: rest === undefined ? ctx().talks.map((t) => opt(t, 'talk')) : ctx().slidesOf(talk).map((s) => opt(s, 'slide')) };
     }
     if (/^\/dim\s+(except\s+)?\S*$/i.test(before)) return { from: word(/\S*/).from, options: [opt('except', 'fade everything else'), ...ctx().figures.flatMap((f) => f.panels).filter((x, i, a) => a.indexOf(x) === i).map((p) => opt(p, 'panel'))] };
-    if (/^\/drop\s+\S*$/i.test(before)) return { from: word(/\S*/).from, options: ['marks', 'text', 'heading', 'fig', 'source', 'last', 'circle', 'arrow', 'dim'].map((x) => opt(x)) };
+    if (/^\/drop\s+\S*$/i.test(before)) return { from: word(/\S*/).from, options: ['marks', 'text', 'heading', 'fig', 'photos', 'source', 'last', 'circle', 'arrow', 'dim'].map((x) => opt(x)) };
     if (/^\/layout\s+\S*$/i.test(before)) return { from: word(/\S*/).from, options: ['statement', 'content', 'full', 'big'].map((x) => opt(x)) };
     if (/^\/tags\s+/i.test(before)) return { from: word(/\S*/).from, options: ctx().tags.map((x) => opt(x, 'version')) };
     if (/^-{3,}\s+\S*$/.test(before)) return { from: word(/\S*/).from, options: [opt('again', 'repeat the slide before'), opt('build', 'repeat it with the change below'), opt('backup', 'from here on: backup slides, no numbers')] };
@@ -153,7 +156,7 @@ export function createEditor(parent, { onChange, onCursor, onFiles, ctx }) {
     }),
     EditorView.updateListener.of((u) => {
       if (u.docChanged && !u.transactions.some((t) => t.annotation(Transaction.remote))) onChange();
-      if (u.selectionSet || u.docChanged) onCursor(u.state.doc.lineAt(u.state.selection.main.head).number - 1);
+      if (u.selectionSet || u.docChanged) { const l = u.state.doc.lineAt(u.state.selection.main.head); onCursor(l.number - 1, l.text); }
     }),
   ];
   return {
@@ -178,10 +181,31 @@ export function createEditor(parent, { onChange, onCursor, onFiles, ctx }) {
       const l = view.state.doc.lineAt(view.state.selection.main.head), at = l.text.trim() ? l.to : l.from, ins = l.text.trim() ? '\n' + text : text;
       view.dispatch({ changes: { from: at, insert: ins }, selection: { anchor: at + ins.length }, scrollIntoView: true, userEvent: 'input' });
     },
+    /** Puts an entry of the guide into the text. */
+    use(how) {
+      const { state } = view, r = state.selection.main, l = state.doc.lineAt(r.head);
+      if (how.slide !== undefined) return newSlide(how.slide)(view);
+      if (how.wrap) { const [a, b] = how.wrap; view.dispatch({ changes: [{ from: r.from, insert: a }, { from: r.to, insert: b }], selection: { anchor: r.from + a.length, head: r.to + a.length }, userEvent: 'input' }); }
+      else if (how.prefix) { const old = /^(#{1,3}\s+|\/\/\s?|>\s?(?:[-*+]\s)?|\t|\s{4})?/.exec(l.text)[0]; view.dispatch({ changes: { from: l.from, to: l.from + old.length, insert: how.prefix }, selection: { anchor: Math.max(l.from + how.prefix.length, r.head + how.prefix.length - old.length) }, userEvent: 'input' }); }
+      else { this.insertLine(how.line); const at = view.state.selection.main.head; if (how.line === '$$  $$') view.dispatch({ selection: { anchor: at - 3 } }); if (/^\/\w+ $/.test(how.line)) setTimeout(() => startCompletion(view), 30); }
+      view.focus();
+    },
+    /** Writes, changes or removes one command line of the slide on lines `from` to `to`. */
+    setCommand(name, text, from, to) {
+      const doc = view.state.doc, is = new RegExp(`^/${name}\\b`, 'i');
+      for (let n = from + 1; n <= Math.min(to + 1, doc.lines); n++) {
+        const l = doc.line(n); if (!is.test(l.text)) continue;
+        view.dispatch({ changes: text ? { from: l.from, to: l.to, insert: text } : { from: l.from, to: Math.min(doc.length, l.to + 1) }, userEvent: 'input' }); return;
+      }
+      if (!text) return;
+      const l = doc.line(from + 1), sep = /^-{3,}/.test(l.text); // below the line that starts the slide; the first slide has none
+      view.dispatch({ changes: sep ? { from: l.to, insert: '\n' + text } : { from: l.from, insert: text + '\n' }, userEvent: 'input' });
+    },
+    dropMeta(key) { const doc = view.state.doc; for (let n = 2; n <= doc.lines && !/^---\s*$/.test(doc.line(n).text); n++) { const l = doc.line(n); if (l.text.startsWith(key + ':')) { view.dispatch({ changes: { from: l.from, to: l.to + 1 }, userEvent: 'input' }); return; } } },
     setMeta(key, value) { // changes one line of the settings at the top
       const lines = view.state.doc.toString().split('\n'); let end = -1;
       if (/^---\s*$/.test(lines[0])) end = lines.findIndex((l, i) => i > 0 && /^---\s*$/.test(l));
-      const line = `${key}: ${value}`;
+      const line = `${key}: ${/^#/.test(value) ? JSON.stringify(value) : value}`;
       if (end < 0 || !/^[\w-]+\s*:/.test(lines[1] ?? '')) { view.dispatch({ changes: { from: 0, insert: `---\n${line}\n---\n` }, userEvent: 'input' }); return; }
       const at = lines.findIndex((l, i) => i > 0 && i < end && l.startsWith(key + ':'));
       const doc = view.state.doc;

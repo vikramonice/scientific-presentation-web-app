@@ -12,15 +12,15 @@ export function drawSvg(el, svg, urlOf) {
 export const refreshImage = (el, n, url) => el.shadowRoot.querySelectorAll(`image[data-img="${n}"]`).forEach((i) => i.setAttribute('href', url));
 
 export class Preview {
-  constructor(root, { onPick, onView, urlOf }) {
+  constructor(root, { onPick, onView, urlOf, onPaint }) {
     Object.assign(this, { root, onView, urlOf });
     this.frames = []; this.svgs = new Map(); this.focus = -1; this.visible = new Set();
     this.watch = new IntersectionObserver((es) => {
       for (const e of es) { const f = e.target.frame; if (!f) continue; f.near = e.isIntersecting; if (f.near) this.visible.add(f); else this.visible.delete(f); this.#show(f); }
       this.onView(this.visibleList());
     }, { root, rootMargin: '500px 0px' });
-    root.addEventListener('click', (e) => { const f = e.target.closest('.frame')?.frame; if (f) onPick(f.i); });
-    root.addEventListener('keydown', (e) => { const f = e.target.closest('.frame')?.frame; if (f && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onPick(f.i); } });
+    root.addEventListener('click', (e) => { const f = e.target.closest('.frame')?.frame; if (f) { onPick(f.i); if (e.target.closest('.paint')) onPaint(this.focus); } });
+    root.addEventListener('keydown', (e) => { const f = e.target.closest('.frame')?.frame; if (f && e.target === f.el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onPick(f.i); } });
   }
   visibleList() { return [...this.visible].map((f) => f.i).sort((a, b) => Math.abs(a - this.focus) - Math.abs(b - this.focus)); }
 
@@ -54,7 +54,7 @@ export class Preview {
     const p = f.page, part = p.isBuild ? 'build' : p.steps > 1 ? `${p.step + 1} of ${p.steps}` : p.repeat ? 'again' : '';
     f.el.classList.toggle('sub', p.isBuild || p.step > 0); f.el.classList.toggle('backup', p.backup);
     f.el.setAttribute('aria-label', `Slide ${p.n ?? 'backup'}: ${p.title}`);
-    f.cap.replaceChildren(h('b', {}, p.backup ? 'Backup' : String(p.n)), part && h('span', {}, part), p.tags.length ? h('span.tag', {}, p.tags.join(', ')) : '', p.from ? h('span.tag', {}, 'from ' + p.from) : '', h('span.time', {}, clock(p.seconds)));
+    f.cap.replaceChildren(h('b', {}, p.backup ? 'Backup' : String(p.n)), part && h('span', {}, part), p.tags.length ? h('span.tag', {}, p.tags.join(', ')) : '', p.from ? h('span.tag', {}, 'from ' + p.from) : '', h('button.paint', { type: 'button', title: 'Change the background of this slide' }, 'Background'), h('span.time', {}, clock(p.seconds)));
   }
   #show(f) {
     if (!f.near) { if (f.shown) { f.paper.shadowRoot.replaceChildren(); f.shown = ''; } return false; }

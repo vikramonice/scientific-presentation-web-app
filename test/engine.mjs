@@ -4,11 +4,12 @@ import path from 'node:path';
 import init, { TypstCompilerBuilder } from '@myriaddreamin/typst-ts-web-compiler';
 import initR, { TypstRendererBuilder } from '@myriaddreamin/typst-ts-renderer';
 import { compose } from '../src/core/emit.js';
+import { jpegSize, withoutTraces } from '../src/core/jpeg.js';
 
 const root = path.resolve(import.meta.dirname, '..');
 export function pngSize(b) {
   if (b[0] === 0x89) return { w: b.readUInt32BE(16), h: b.readUInt32BE(20) };
-  for (let i = 2; i < b.length;) { const m = b[i + 1], l = b.readUInt16BE(i + 2); if (m >= 0xc0 && m <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(m)) return { w: b.readUInt16BE(i + 7), h: b.readUInt16BE(i + 5) }; i += 2 + l; }
+  return jpegSize(b);
 }
 export function readFolder(dir) {
   const texts = new Map(), images = new Map(), bytes = new Map();
@@ -31,7 +32,7 @@ export async function start() {
   c.add_source('/lib.typ', fs.readFileSync(path.join(root, 'src/core/lib.typ'), 'utf8'));
   engine = {
     c, r,
-    images(bytes) { for (const [p, b2] of bytes) c.map_shadow('/img/' + p, new Uint8Array(b2)); },
+    images(bytes) { for (const [p, b2] of bytes) c.map_shadow('/img/' + p, withoutTraces(new Uint8Array(b2))); },
     make(src, fmt) { c.add_source('/m.typ', src); const wd = c.snapshot('/', '/m.typ', undefined); const o = wd.get_artifact(fmt, 2); return { ...o, world: wd }; },
     svg(src) { const o = this.make(src, 0); if (!o.result) throw new Error(JSON.stringify(o.diagnostics)); return r.svg_data(r.session_from_artifact(o.result, 'vector')); },
     pdf(src) { const o = this.make(src, 1); if (!o.result) throw new Error(JSON.stringify(o.diagnostics)); return o.result; },

@@ -16,6 +16,7 @@ function applyBuild(base, step) {
   out.tags = step.tags ?? base.tags; out.name = step.name; out.extra = step.extra;
   out.problems = step.problems; out.skip = step.skip || base.skip; out.backup = step.backup;
   if (step.layout) out.layout = step.layout;
+  out.bg = step.bg ?? base.bg; out.carry = step.carry;
   for (const f of out.items) if (f.k === 'fig') { // a finished reveal stays finished
     if (f.step) f.panel = f.step.slice(-1);
     delete f.reveal; delete f.step;
@@ -23,7 +24,7 @@ function applyBuild(base, step) {
   for (const it of clone(step.items)) {
     if (it.k === 'drop') {
       const w = it.what.replace(/^the\s+/, '');
-      const same = { marks: 'mark', mark: 'mark', text: 'text', heading: 'h', figure: 'fig', fig: 'fig', source: 'source', number: 'big', big: 'big', equation: 'eq', caption: 'caption', table: 'text', code: 'code' }[w];
+      const same = { marks: 'mark', mark: 'mark', text: 'text', heading: 'h', figure: 'fig', fig: 'fig', source: 'source', number: 'big', big: 'big', equation: 'eq', caption: 'caption', photos: 'photos', photo: 'photos', collage: 'photos', table: 'text', code: 'code' }[w];
       const before = out.items.length;
       if (w === 'last') out.items.pop();
       else if (same) out.items = out.items.filter((i) => i.k !== same);
@@ -35,13 +36,14 @@ function applyBuild(base, step) {
       let hit = false;
       for (const i of out.items) for (const f of ['md', 'label', 'tex', 'text', 'caption'])
         if (typeof i[f] === 'string' && it.from && i[f].includes(it.from)) { i[f] = i[f].split(it.from).join(it.to); hit = true; }
+      for (const i of out.items) for (const t of i.toks ?? []) if (it.from && t.q?.includes(it.from)) { t.q = t.q.split(it.from).join(it.to); hit = true; }
       if (!hit) out.problems.push({ line: it.line, level: 'warn', text: `"${it.from}" is not on the slide being changed` });
       continue;
     }
     const here = (i) => i.side2 === it.side2;
     let at = -1;
     if (it.k === 'h') at = out.items.findIndex((i) => i.k === 'h' && i.level === it.level && here(i));
-    else if (['source', 'caption', 'title', 'section', 'side'].includes(it.k)) at = out.items.findIndex((i) => i.k === it.k && here(i));
+    else if (['source', 'caption', 'title', 'section', 'side', 'photos'].includes(it.k)) at = out.items.findIndex((i) => i.k === it.k && here(i));
     else if (it.k === 'big') { const b = out.items.filter((i) => i.k === 'big' && here(i)); at = b.length === 1 ? out.items.indexOf(b[0]) : -1; }
     else if (it.k === 'fig') {
       at = out.items.findIndex((i) => i.k === 'fig' && here(i));
@@ -58,6 +60,8 @@ function applyBuild(base, step) {
 export function resolveSlides(deck, load, path = '', trail = []) {
   const out = [];
   let prev = null;
+  let run = null; // a background that goes on until another one says "from here"
+  for (const s of deck.slides) { if (s.bg?.run) run = s.bg.normal ? null : s.bg; if (run && run !== s.bg) s.carry = run; }
   const find = (r) => out.findLast((s) => slideName(s) === slug(r));
   for (const raw of deck.slides) {
     let s = raw;
@@ -88,7 +92,7 @@ export function resolveSlides(deck, load, path = '', trail = []) {
       }
       const own = raw.notes.some((n) => n.trim());
       picked.forEach((x, n) => out.push(prev = {
-        ...x, line: raw.line, end: raw.end, group: `${raw.line}:${x.group}`, tags: raw.tags ?? null, backup: raw.backup,
+        ...x, line: raw.line, end: raw.end, group: `${raw.line}:${x.group}`, tags: raw.tags ?? null, backup: raw.backup, bg: raw.bg ?? x.bg ?? x.carry, carry: raw.carry,
         notes: own ? (n === 0 ? raw.notes : []) : x.notes, problems: n ? [] : raw.problems, skip: raw.skip,
       }));
       continue;

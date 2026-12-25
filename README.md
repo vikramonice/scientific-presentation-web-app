@@ -66,6 +66,11 @@ Type `/` at the start of a line for the commands:
 | `/fig Fig2 panel b` | Crop to one panel |
 | `/fig Fig2 zoom 60,50 30x30` | Enlarge a part: centre, then size |
 | `/fig Fig2 inset 60,50 30x30` | The whole figure with an enlarged part beside it |
+| `/photos camp "Our camp"` | A photo over the whole slide, with its caption |
+| `/photos camp drill ship "All"` | A collage, arranged so that little is trimmed. `camp "A" drill "B"` gives each its own caption |
+| `/photos camp right` | Photo to the edge on one half, text on the other. Also `left`, `whole` (untrimmed), `top` (caption above), and `camp 30,60` to keep a spot in view |
+| `/background ice` | Background of this slide: `ice`, `moss`, `sand`, `clay`, `plum`, `slate`, each also as `dark ice` or `light ice`; `dark`, `light`, `accent`, `#0a2540`, or the name of a photo |
+| `/background ice from here` | The same for all slides from here on, until `/background normal from here`. For the whole talk, write `background: ice` at the top |
 | `/circle 62,70 6 "text"`, `/arrow 40,30 > 62,70`, `/box`, `/label` | Marks on the figure |
 | `/dim except b` | Fade the rest |
 | `/big 614 m \| deepest point` | Big number |
@@ -76,6 +81,10 @@ Type `/` at the start of a line for the commands:
 | `/tags long` | Leave this slide out of the other versions |
 
 Positions are percent of the whole figure, from the top left. `b:50,50` means the middle of panel b. You can also draw all of this with the mouse: open a figure in the Figures tab.
+
+Each template sets photo captions in its own way: Quiet in white on a soft shadow, Editorial in italics below a framed picture, Field as a small label, Plain talk large in a band below, Poster-style on a block of colour. `captions: shade`, `plate`, `label`, `band` or `block` at the top of a talk chooses another one. On a tinted background, text and accent colours adjust until they can be read.
+
+The writing guide beside the slides lists all of this. A click puts a line in, and the button "Guide" hides it.
 
 Two files are shared by every talk in a folder:
 
@@ -111,6 +120,7 @@ A work or school account may need its administrator to approve the app. If a tal
 ## Good to know
 
 - Cropping, zooming and hiding panels do not remove anything from the image inside the PDF. Do not hide unpublished results that way in a file you share: crop the image itself.
+- Photos in a PDF are freed of the camera's notes: place, time and device. The originals in your folder are not touched.
 - The checker measures text that the app sets. It cannot read the size of text inside an image.
 - Figures can be PNG, JPEG, WebP, GIF and SVG. Export PDF figures as SVG or PNG first.
 

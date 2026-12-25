@@ -1,6 +1,7 @@
 // Reads figure sizes and makes light copies for the preview, away from both the page and the compiler.
 // Copies are kept in IndexedDB, so a folder opens quickly the second time.
 import { openDB } from '../store/idb.js';
+import { jpegSize } from '../core/jpeg.js';
 
 export const LIGHT = 1600; // longest side of a preview copy, in pixels
 const db = openDB();
@@ -10,13 +11,8 @@ async function sizeOf(file) {
   if (b[0] === 0x89 && b[1] === 0x50) return { w: v.getUint32(16), h: v.getUint32(20) };
   if (b[0] === 0x47 && b[1] === 0x49) return { w: v.getUint16(6, true), h: v.getUint16(8, true) };
   if (b[0] === 0xff && b[1] === 0xd8) {
-    const all = file.size > 65536 ? new Uint8Array(await file.slice(0, 1 << 21).arrayBuffer()) : b, d = new DataView(all.buffer);
-    for (let i = 2; i + 9 < all.length;) {
-      if (all[i] !== 0xff) { i++; continue; }
-      const m = all[i + 1];
-      if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { w: d.getUint16(i + 7), h: d.getUint16(i + 5) };
-      i += 2 + d.getUint16(i + 2);
-    }
+    const size = jpegSize(b) ?? jpegSize(new Uint8Array(await file.slice(0, 1 << 22).arrayBuffer()));
+    if (size) return size;
   }
   if (/\.svg$/i.test(file.name)) {
     const s = new TextDecoder().decode(b), vb = /viewBox=["']\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)/.exec(s);
@@ -57,7 +53,7 @@ self.onmessage = async ({ data: m }) => {
   if (m.t === 'sizes') {
     const out = [];
     await Promise.all(m.files.map(async ([path, file]) => {
-      try { const size = await sizeOf(file); if (size.w > 0 && size.h > 0) { out.push([path, size]); queue.push({ path, file, size, key: `${path}|${file.size}|${file.lastModified}|${LIGHT}` }); } } catch (e) { self.postMessage({ t: 'bad', path, error: String(e?.message ?? e) }); }
+      try { const size = await sizeOf(file); if (size.w > 0 && size.h > 0) { out.push([path, size]); queue.push({ path, file, size, key: `${path}|${file.size}|${file.lastModified}|${LIGHT}${size.turned ? '|turned' : ''}` }); } } catch (e) { self.postMessage({ t: 'bad', path, error: String(e?.message ?? e) }); }
     }));
     self.postMessage({ t: 'sizes', id: m.id, sizes: out });
     work();

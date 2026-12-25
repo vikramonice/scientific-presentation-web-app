@@ -8,7 +8,9 @@ export const DIRECTIVES = {
   title: 'Title slide, filled from the settings at the top of the file',
   section: 'Section divider: /section Results',
   fig: 'Figure: /fig Fig2 panel b, or reveal a b c, or zoom 60,50 30x30',
-  caption: 'Caption under the figure',
+  photos: 'Photos that fill the slide: /photos camp "Our camp", or several for a collage',
+  background: 'Background of this slide: /background ice, or a photo, or add "from here"',
+  caption: 'Caption of the figure or photos',
   circle: 'Circle on the figure: /circle 62,70 6 "614 m"',
   arrow: 'Arrow on the figure: /arrow 40,30 > 62,70 "deepest point"',
   box: 'Box on the figure: /box 50,50 20x10',
@@ -31,6 +33,8 @@ export const DIRECTIVES = {
   replace: 'In a build step, change words: /replace "old" "new"',
   skip: 'Leave this slide out',
 };
+
+export const isCommand = (w) => Object.hasOwn(DIRECTIVES, w.toLowerCase()) || w.toLowerCase() === 'photo';
 
 export function slug(s) {
   return String(s).toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
@@ -98,11 +102,59 @@ export function parseFig(arg) {
       if (p && z) { f.crop = { x: p.x, y: p.y, w: z.w, h: z.h }; i += 2; } else bad.push('crop needs a corner and a size, like "crop 0,0 50x50"');
     } else if (w === 'left' || w === 'right' || w === 'top' || w === 'bottom') f.side = w;
     else if (w === 'full') f.full = true;
+    else if (w === 'whole') f.whole = true;
     else if (w === 'width') { const m = /^(\d+)%?$/.exec(tk[++i]?.t ?? ''); if (m) f.width = Math.min(100, +m[1]); else bad.push('width needs a percentage, like "width 60%"'); }
     else bad.push(`"${tk[i].t}" is not a figure option`);
   }
   if (!f.ref) bad.push('which figure? Write its name, like /fig Fig2');
   return { item: f, bad };
+}
+
+/** Photos by name. A text in quotes is the caption of the photo before it, or of all when there is only one. */
+export function parsePhotos(arg) {
+  const p = { k: 'photos', toks: [] };
+  for (const { t, q } of tokens(arg)) {
+    if (q !== undefined) { p.toks.push({ q }); continue; }
+    const low = t.toLowerCase(), at = pt(t);
+    if (low === 'left' || low === 'right') p.side = low;
+    else if (low === 'top' || low === 'bottom') p.at = low;
+    else if (low === 'whole') p.whole = true;
+    else if (at && p.toks.length) p.toks.at(-1).at = { x: at.x, y: at.y };
+    else p.toks.push({ t: t.replace(/,$/, '') });
+  }
+  return p;
+}
+/** `has(name)` tells file names in quotes from captions. */
+export function photoList(p, has) {
+  const list = []; let said = 0;
+  for (const k of p.toks) {
+    if (k.t !== undefined || !list.length || has(k.q)) list.push({ ref: k.t ?? k.q, at: k.at });
+    else { list.at(-1).caption = k.q; if (k.at) list.at(-1).at = k.at; said++; }
+  }
+  const last = list.at(-1); let caption;
+  if (said === 1 && last.caption) { caption = last.caption; delete last.caption; }
+  return { list, caption };
+}
+
+export const TINTS = ['ice', 'moss', 'sand', 'clay', 'plum', 'slate'];
+const ALSO = { blue: 'ice', green: 'moss', yellow: 'sand', beige: 'sand', brown: 'sand', red: 'clay', orange: 'clay', pink: 'clay', purple: 'plum', violet: 'plum', grey: 'slate', gray: 'slate' };
+/** "dark ice from here", "#0a2540", "camp light", "normal" -> what to draw behind a slide */
+export function parseBackground(arg) {
+  const b = {}, s = String(arg ?? '').replace(/\bfrom here( on)?\b/i, () => { b.run = true; return ''; });
+  for (const { t, q } of tokens(s)) {
+    if (q !== undefined) { b.photo = q; continue; }
+    const low = t.toLowerCase(), tint = TINTS.includes(low) ? low : ALSO[low], at = pt(t), pc = /^(\d+)%$/.exec(t);
+    if (['normal', 'none', 'off'].includes(low)) b.normal = true;
+    else if (low === 'dark' || low === 'light') b.mode = low;
+    else if (/^#[0-9a-f]{6}$/i.test(t)) b.color = low; else if (/^#[0-9a-f]{3}$/i.test(t)) b.color = '#' + [...low.slice(1)].map((c) => c + c).join('');
+    else if (low === 'white' || low === 'black') b.color = low === 'white' ? '#ffffff' : '#000000';
+    else if (low === 'accent') b.accent = true;
+    else if (tint) b.tint = tint;
+    else if (at) b.at = { x: at.x, y: at.y };
+    else if (pc) b.shade = Math.min(100, +pc[1]) / 100;
+    else b.photo = t;
+  }
+  return b;
 }
 
 export function parseMark(kind, arg) {
@@ -223,7 +275,7 @@ export function parseDeck(text) {
     }
 
     const d = /^\/([a-z]+)\b[ \t]*(.*?)\s*$/i.exec(L);
-    if (d && Object.hasOwn(DIRECTIVES, d[1].toLowerCase())) { directive(d[1].toLowerCase(), d[2], i); continue; }
+    if (d && isCommand(d[1])) { directive(d[1].toLowerCase(), d[2], i); continue; }
     if (d && !/^\/\w+\//.test(L)) warn(i, `/${d[1]} is not a command, so this line stays in the notes`);
     cur.notes.push(L);
   }
@@ -232,6 +284,8 @@ export function parseDeck(text) {
 
   function directive(name, arg, line) {
     switch (name) {
+      case 'photos': case 'photo': { const item = parsePhotos(arg); if (!item.toks.length) { warn(line, '/photos needs a photo, like /photos camp "Our camp"'); break; } item.line = line; push(item); break; }
+      case 'background': { any = true; const b = parseBackground(arg); if (!arg.trim()) warn(line, `/background needs a colour or a photo. Colours: ${TINTS.join(', ')}, dark, light, accent, or like #0a2540`); else cur.bg = { ...b, line }; break; }
       case 'fig': { const { item, bad } = parseFig(arg); item.line = line; push(item); bad.forEach((b) => warn(line, b)); break; }
       case 'circle': case 'arrow': case 'box': case 'label': case 'dim': {
         const { item, bad } = parseMark(name, arg);

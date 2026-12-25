@@ -43,7 +43,7 @@ test('typing changes the slide, and the talk is kept', async () => {
   assert.match(await slideText(p, 1), /it moves/);
   assert.equal(await p.evaluate(() => sastrugi.preview.focus), 1);
   await p.keyboard.press('Control+Enter'); await p.keyboard.type('## Fresh slide'); await settled(p);
-  assert.equal(await p.evaluate(() => sastrugi.deck.pages.length), 15);
+  assert.equal(await p.evaluate(() => sastrugi.deck.pages.length), 17);
   await p.waitForFunction(() => document.querySelector('.state').textContent === 'Saved');
   await p.reload(); await settled(p);
   assert.match(await p.evaluate(() => sastrugi.editor.text()), /it moves[\s\S]*## Fresh slide/);
@@ -192,7 +192,7 @@ test('works without a connection after the first visit', async () => {
   await p.goto(s2.url); await p.evaluate(() => navigator.serviceWorker.ready); await p.waitForFunction(() => navigator.serviceWorker.controller);
   s2.close(); await ctx.setOffline(true);
   await p.reload(); await p.getByText('Try the example').click(); await settled(p);
-  assert.equal(await p.evaluate(() => sastrugi.deck.pages.length), 14); await ctx.close();
+  assert.equal(await p.evaluate(() => sastrugi.deck.pages.length), 16); await ctx.close();
 });
 
 test('a new talk, and what the checker catches', async () => {
@@ -212,6 +212,47 @@ test('a new talk, and what the checker catches', async () => {
 test('a broken first download is tried again, and the wait is shown', async () => {
   let broke = 0; const p = await open({}, (ctx) => ctx.route(/web_compiler.*wasm/, (r) => (broke++ ? r.continue() : r.abort('connectionreset'))));
   await p.getByText('Try the example').click(); await settled(p);
-  assert.equal(broke, 2); assert.equal(await p.evaluate(() => sastrugi.deck.pages.length), 14);
+  assert.equal(broke, 2); assert.equal(await p.evaluate(() => sastrugi.deck.pages.length), 16);
+  fine(p); await p.context().close();
+});
+
+test('the writing guide puts lines in, follows the cursor and stays hidden', async () => {
+  const p = await example(), g = p.locator('.guide'); assert.ok(await g.isVisible());
+  await goto(p, 'A photo fills the slide.'); await p.waitForFunction(() => document.querySelector('.grow.now')?.textContent.startsWith('Just type'));
+  await p.keyboard.press('End'); await p.locator('.grow', { hasText: '/background ice from here' }).click(); await settled(p);
+  assert.match(await p.evaluate(() => sastrugi.editor.text()), /drawn, not real\.\n\/background ice from here\n/);
+  await goto(p, 'Several photos become'); await p.evaluate(() => { const v = sastrugi.editor.view, i = v.state.doc.toString().indexOf('collage. You'); v.dispatch({ selection: { anchor: i, head: i + 7 } }); });
+  await p.locator('.grow', { hasText: '**bold**' }).evaluate((b) => { b.closest('details').open = true; b.click(); });
+  assert.match(await p.evaluate(() => sastrugi.editor.text()), /become a \*\*collage\*\*/);
+  await p.getByRole('button', { name: 'Hide the guide' }).click(); assert.equal(await g.isVisible(), false);
+  await p.reload(); await settled(p); await p.waitForTimeout(200); assert.equal(await g.isVisible(), false);
+  fine(p); await p.context().close();
+});
+
+test('backgrounds: one slide, from here on, back to normal, whole talk', async () => {
+  const p = await example(), text = () => p.evaluate(() => sastrugi.editor.text()), bg = (i) => p.evaluate((i) => /look: \(bg: rgb\("(#\w+)"/.exec(sastrugi.deck.pages[i].key)?.[1] ?? '', i);
+  const pick = async (scope, what) => { await p.locator('.frame.now .paint').click(); await p.getByRole('button', { name: scope, exact: true }).click(); await p.getByRole('button', { name: what, exact: true }).click(); await settled(p); };
+  await goto(p, '# One idea per slide'); await pick('From here on', 'Moss');
+  assert.match(await text(), /---\n\/background moss from here\n# One idea/); assert.ok(await bg(1) && await bg(1) === await bg(4));
+  await goto(p, '# One idea per slide'); await pick('This slide', 'Light sand'); // the run goes on after it
+  assert.match(await text(), /\/background light sand\n# One idea/); assert.notEqual(await bg(1), await bg(2)); assert.equal(await bg(2), await bg(4)); assert.ok(await bg(2));
+  await goto(p, '## A bright line'); await pick('This slide', 'Normal'); assert.match(await text(), /\/background normal\n## A bright/);
+  await goto(p, '## Read more'); await pick('Whole talk', 'Plum'); assert.match(await text(), /\nbackground: plum\n---/);
+  assert.deepEqual(await p.evaluate(() => sastrugi.issues().filter((x) => x.kind === 'contrast')), []);
+  fine(p); await p.context().close();
+});
+
+test('photos from a phone: added together, upright, and without their place in the PDF', async () => {
+  const p = await open(); await folder(p, FILES());
+  await p.getByText('Open a folder on this device').click(); await p.locator('.talk', { hasText: 'Local' }).click(); await settled(p);
+  const side = fs.readFileSync('test/fixtures/phone.jpg'); assert.ok(side.includes('SECRETCAM'));
+  await p.keyboard.press('Control+End'); await p.keyboard.press('Control+Enter'); await p.getByRole('tab', { name: 'Figures' }).click();
+  const [pick] = await Promise.all([p.waitForEvent('filechooser'), p.getByRole('button', { name: 'Add photos or figures' }).click()]);
+  await pick.setFiles([{ name: 'IMG 1.jpg', mimeType: 'image/jpeg', buffer: side }, { name: 'IMG_2.jpg', mimeType: 'image/jpeg', buffer: side }]);
+  await until(p, () => /\/photos "IMG 1" IMG_2/.test(sastrugi.editor.text())); await until(p, () => sastrugi.sizes.get('figures/IMG_2.jpg')?.h === 400); await settled(p);
+  assert.equal(await p.evaluate(() => sastrugi.sizes.get('figures/IMG_2.jpg').w), 200);
+  await until(p, () => sastrugi.deck.pages.at(-1).kind === 'full');
+  await p.getByRole('button', { name: 'PDF', exact: true }).click(); await p.getByRole('menuitem', { name: 'Slides Full' }).click(); await until(p, () => sastrugi.pdf);
+  assert.equal(await p.evaluate(() => new TextDecoder('latin1').decode(sastrugi.pdf).includes('SECRETCAM')), false);
   fine(p); await p.context().close();
 });

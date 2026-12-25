@@ -11,6 +11,7 @@ import lib from '../core/lib.typ?raw';
 import { compose } from '../core/emit.js';
 import { slideName } from '../core/expand.js';
 import { shortCite } from '../core/bib.js';
+import { withoutTraces } from '../core/jpeg.js';
 
 const texts = new Map(), images = new Map(), ids = new Map();
 const cache = new Map(); // source -> {svg, metas, errors}
@@ -95,7 +96,7 @@ async function run(m) {
     t: 'deck', seq: m.seq, parseMs: performance.now() - t0,
     pages: pages.map((p) => ({
       key: p.src, line: p.line, end: p.end, n: p.n, kind: p.kind, title: p.title, words: p.words, seconds: p.seconds, step: p.step, steps: p.steps, group: p.group, sep: p.sep, isBuild: !!p.isBuild, repeat: !!p.repeat,
-      backup: !!p.backup, tags: p.tags ?? [], imgs: p.imgs, hasSource: p.hasSource, notes: p.notes.join('\n').trim(), hasText: p.items.some((i) => i.k === 'text' || i.k === 'big'), from: p.from?.name ?? null, name: p.name ?? null,
+      backup: !!p.backup, tags: p.tags ?? [], imgs: p.imgs, hasSource: p.hasSource, notes: p.notes.join('\n').trim(), hasText: p.items.some((i) => i.k === 'text' || i.k === 'big'), from: p.from?.name ?? null, name: p.name ?? null, bg: p.bg ? !p.bg.normal : false, run: !!p.carry,
     })),
     total: deck.total, sections: deck.sections.map((s) => s.md), tags: deck.tags, version: deck.version, problems: deck.problems, seconds: deck.seconds, minutes: deck.minutes, theme: deck.theme, size: deck.size,
     title: String(deck.meta.title ?? ''), inst: deck.inst?.name ?? null, imgIds: [...ids], needs: deck.needs, logos: deck.logos.map((l) => l.path),
@@ -144,7 +145,7 @@ const breathe2 = () => new Promise((r) => setTimeout(r, 0));
 async function makePdf(m) { // m.files: [path, Uint8Array], already the right copies
   const ext = new Map(m.files.map(([p, b]) => [p, sniff(b) ?? p.split('.').pop().toLowerCase()]));
   const at = (p) => `/full/${[...ext.keys()].indexOf(p)}.${ext.get(p)}`;
-  for (const [p, b] of m.files) compiler.map_shadow(at(p), b);
+  for (const [p, b] of m.files) compiler.map_shadow(at(p), withoutTraces(b)); // a shared PDF should not tell where and when a photo was taken
   const d = compose(m.text, { texts, images }, { path: m.path, version: m.version, imgPath: at });
   compiler.add_source('/export.typ', m.what === 'handout' ? d.handoutDoc() : d.slidesDoc());
   const world = compiler.snapshot('/', '/export.typ', undefined);

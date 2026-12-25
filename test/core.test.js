@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseDeck, parseFig, parseMark, parseTime } from '../src/core/parse.js';
+import { parseDeck, parseFig, parseMark, parseTime, parsePhotos, photoList, parseBackground, TINTS } from '../src/core/parse.js';
 import { buildPages, wordCount } from '../src/core/expand.js';
 import { parseBib, shortCite, footCite, fullCite } from '../src/core/bib.js';
 import { inline, block, math } from '../src/core/inline.js';
 import { parseFigures, writeFigures, findFigure, figureView, detectPanels } from '../src/core/figures.js';
 import { compose } from '../src/core/emit.js';
-import { THEMES, pickTheme, contrast } from '../src/core/themes.js';
+import { THEMES, pickTheme, contrast, tintOf, backgroundLook } from '../src/core/themes.js';
+import { arrange } from '../src/core/collage.js';
+import { jpegSize, withoutTraces } from '../src/core/jpeg.js';
 
 const cx = { cite: (k, n) => (n ? `<${k}>` : `^${k}^`), problem() {}, mathLang: 'latex' };
 const kinds = (md) => parseDeck(md).slides.map((s) => s.items.map((i) => i.k).join(','));
@@ -175,3 +177,63 @@ test('every template is readable in both modes', () => {
   }
 });
 test('words are counted without markup', () => assert.equal(wordCount(['Hello **big** world [@x2020].', '- 5 m']), 5));
+
+// ---- photos and backgrounds ----
+const PIX = { 'camp.jpg': { w: 1500, h: 1000 }, 'drill.jpg': { w: 800, h: 1000 }, 'my ship.jpg': { w: 1600, h: 900 } };
+const one = (md, i = 0, meta = '') => { const d = compose(`---\ntemplate: quiet\n${meta}---\n${md}`, files({}, PIX), { path: 't.md' }); return { ...d, p: d.pages[i], src: d.pages[i].src }; };
+test('photos: names, captions, quotes and options', () => {
+  const has = (n) => ['my ship'].includes(n), list = (s) => photoList(parsePhotos(s), has);
+  assert.deepEqual(list('camp "Our camp"'), { list: [{ ref: 'camp', at: undefined }], caption: 'Our camp' });
+  assert.deepEqual(list('camp, "my ship" drill "All"').list.map((x) => x.ref), ['camp', 'my ship', 'drill']);
+  assert.equal(list('camp drill "All"').caption, 'All');
+  const each = list('camp "A" drill "B"'); assert.deepEqual(each.list.map((x) => x.caption), ['A', 'B']); assert.equal(each.caption, undefined);
+  assert.deepEqual(list('camp 30,60 drill').list[0].at, { x: 30, y: 60 });
+  const p = parsePhotos('camp right top whole'); assert.deepEqual([p.side, p.at, p.whole, p.toks.length], ['right', 'top', true, 1]);
+});
+test('a photo or full figure keeps its caption, credit and marks', () => {
+  const a = one('/photos camp "Our camp"\n/credit camp Ann (2024)\n/circle 50,50 5');
+  assert.equal(a.p.kind, 'full'); assert.match(a.src, /plate: .*cap: \[Our camp\]/); assert.match(a.src, /Photo: Ann \(2024\)/); assert.match(a.src, /m: "circle"/); assert.deepEqual(a.problems, []);
+  assert.match(one('/fig camp full "Words"').src, /cap: \[Words\]/);
+  assert.match(one('/photos camp drill\n/caption Both').src, /cap: \[Both\]/);
+  assert.match(one('/photos camp nope').problems[0].text, /"nope" was not found/);
+  assert.match(one('/photos camp\n> more').problems[0].text, /left/);
+});
+test('photos beside text, behind a title, and changed in a build', () => {
+  const a = one('## Hi\n/photos drill right\n> text'); assert.equal(a.p.kind, 'content'); assert.match(a.src, /side: "right"/); assert.deepEqual(a.problems, []);
+  const b = one('/title\n/photos camp'); assert.equal(b.p.kind, 'title'); assert.match(b.src, /back: \(fig:/); assert.doesNotMatch(b.src, /plate:/);
+  const c = one('/photos camp "A"\n--- build\n/photos camp drill "B"\n--- build\n/drop photos', 1); assert.match(c.src, /cap: \[B\]/); assert.doesNotMatch(c.pages[2].src, /plate:/);
+});
+test('a collage fills its area in order, without overlap or tiny photos', () => {
+  for (const n of [2, 3, 4, 5, 6, 8]) {
+    const cells = arrange(Array.from({ length: n }, (_, i) => [1.5, 0.75, 1.78][i % 3]), 16 / 9);
+    assert.equal(cells.length, n); assert.ok(Math.abs(cells.reduce((s, c) => s + c[2] * c[3], 0) - 1) < 0.01);
+    assert.ok(Math.min(...cells.map((c) => c[2] * c[3])) > 0.2 / n, `${n} photos`); assert.ok(cells.every((c) => c[0] + c[2] < 1.001 && c[1] + c[3] < 1.001));
+  }
+});
+test('backgrounds: one slide, from here on, builds, whole talk', () => {
+  const md = '# A\n---\n# B\n/background ice from here\n---\n# C\n---\n# D\n/background clay\n--- build\n> more\n---\n# E\n---\n# F\n/background normal from here\n---\n# G';
+  const bg = one(md).pages.map((p) => /look: \(bg: rgb\("(#\w+)"\)/.exec(p.src)?.[1] ?? '');
+  assert.equal(bg[0], ''); assert.ok(bg[1] && bg[1] === bg[2] && bg[2] === bg[5]); assert.ok(bg[3] && bg[3] === bg[4] && bg[3] !== bg[2]); assert.deepEqual(bg.slice(6), ['', '']);
+  assert.equal(one('# A', 0, 'background: "#0a2540"\n').theme.mode, 'dark');
+  assert.equal(one('# A', 0, 'background: sand\n').theme.bg, tintOf('quiet', 'sand', 'light'));
+  assert.match(one('# A', 0, 'background: camp\n').src, /back: \(fig:/);
+  assert.match(one('# A\n/background bleu').problems[0].text, /not a photo in this folder, nor a colour/);
+});
+test('words stay readable on every background, in every template', () => {
+  for (const template of Object.keys(THEMES)) for (const mode of ['light', 'dark']) {
+    const meta = { template, mode }, theme = pickTheme(meta);
+    for (const b of [...TINTS.flatMap((t) => [t, `dark ${t}`, `light ${t}`]), 'dark', 'light', 'accent', '#888888', '#ffcc00', '#0a2540']) {
+      const l = backgroundLook(meta, null, theme, parseBackground(b)), at = `${template} ${mode} ${b}`;
+      assert.ok(contrast(l.ink, l.bg) >= (b === '#888888' || b === 'accent' ? 4.5 : 6), at + ' ink'); if (b !== '#888888') assert.ok(contrast(l.muted, l.bg) >= 4.5 && contrast(l.accent, l.bg) >= 4.5, at);
+    }
+  }
+});
+test('phone photos: turned upright, and freed of place and device', () => {
+  // a 40 x 20 picture with orientation 6, a camera name and a comment
+  const exif = [0x45, 0x78, 0x69, 0x66, 0, 0, 0x49, 0x49, 0x2a, 0, 8, 0, 0, 0, 2, 0, 0x0f, 1, 2, 0, 4, 0, 0, 0, 0x43, 0x41, 0x4d, 0, 0x12, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0];
+  const jpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0, exif.length + 2, ...exif, 0xff, 0xfe, 0, 5, 1, 2, 3, 0xff, 0xc0, 0, 11, 8, 0, 20, 0, 40, 1, 1, 0x11, 0, 0xff, 0xda, 0, 2, 9, 9, 0xff, 0xd9]);
+  assert.deepEqual(jpegSize(jpg), { w: 20, h: 40, turned: true });
+  const bare = withoutTraces(jpg); assert.deepEqual(jpegSize(bare), { w: 20, h: 40, turned: true });
+  assert.doesNotMatch(String.fromCharCode(...bare), /CAM/); assert.deepEqual([...bare.slice(-17)], [...jpg.slice(-17)]); assert.equal(withoutTraces(bare).length, bare.length);
+});
+test('a caption may lie on a photo, never on a figure', () => { assert.match(one('/fig camp full "W"').src, /photo: false/); assert.match(one('/photos camp "W"').src, /photo: true/); });
