@@ -29,6 +29,9 @@ const SECTIONS = [
     ['/background ice', 'Also moss, sand, clay, plum, slate', line('/background '), /^\/background\b/i], ['/background dark ice', 'Dark, or light', line('/background dark ')], ['/background #0a2540', 'Any colour', line('/background #')], ['/background camp', 'A photo behind the text', line('/background ')],
     ['/background ice from here', 'This slide and all after it', line('/background ice from here')], ['/background normal', 'Back to the template', line('/background normal')],
   ]],
+  ['Colours of the talk', [
+    ['palette: name', 'At the top of the talk. Each template has six: tap Style'], ['mode: dark', 'At the top. Or light'],
+  ]],
   ['Behind the words', [
     ['/text dark', 'Words on a dark box. Also light, none, normal', line('/text dark'), /^\/text\b/i], ['/captions light', 'The same for the captions', line('/captions light'), /^\/captions\b/i],
   ]],

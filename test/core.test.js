@@ -7,6 +7,7 @@ import { inline, block, math } from '../src/core/inline.js';
 import { parseFigures, writeFigures, findFigure, figureView, detectPanels } from '../src/core/figures.js';
 import { compose } from '../src/core/emit.js';
 import { THEMES, pickTheme, contrast, tintOf, backgroundLook } from '../src/core/themes.js';
+import { PALETTES } from '../src/core/palettes.js';
 import { arrange } from '../src/core/collage.js';
 import { inkOver, GRID } from '../src/core/tone.js';
 import { jpegSize, withoutTraces } from '../src/core/jpeg.js';
@@ -169,13 +170,20 @@ test('institutes give name and colour', () => {
   const d = compose('---\ninstitute: npc\n---\n/title', files({ 'institutes.yml': 'npc:\n  name: Polar Centre\n  accent: "#123456"\n' }), { path: 'a/t.md' });
   assert.equal(d.theme.accent, '#123456'); assert.match(d.pages[0].src, /Polar Centre/);
 });
-test('every template is readable in both modes', () => {
-  for (const [id, t] of Object.entries(THEMES)) for (const mode of ['light', 'dark']) {
-    const c = pickTheme({ template: id, mode });
-    assert.ok(contrast(c.ink, c.bg) >= 10, id); assert.ok(contrast(c.muted, c.bg) >= 4.5, id + mode + 'muted');
+const LOOKS = (id) => [undefined, ...Object.keys(PALETTES[id].list)];
+test('every template and palette is readable in both modes', () => {
+  for (const id of Object.keys(THEMES)) for (const palette of LOOKS(id)) for (const mode of ['light', 'dark']) {
+    const c = pickTheme({ template: id, mode, palette }), at = `${id} ${palette} ${mode}`; assert.equal(c.palette ?? undefined, palette);
+    assert.ok(contrast(c.ink, c.bg) >= 10, at); assert.ok(contrast(c.ink, c.hl) >= 5.5, at + ' highlight'); if (c.second) assert.ok(contrast(c.second, c.bg) >= 3, at + ' second'); assert.ok(contrast(c.muted, c.bg) >= 4.5, id + mode + 'muted');
     assert.ok(contrast(c.accent, c.bg) >= 4.5, id + mode + 'accent'); assert.ok(contrast(c.onAccent, c.accent) >= 4.5, id + mode + 'solid');
     assert.ok(contrast(c.mark, c.card) >= 3, id + mode + 'mark');
   }
+});
+test('a palette goes before the institute, an own accent before both, and an odd name is reported', () => {
+  const inst = { accent: '#123456' }, own = PALETTES.quiet.list.verdigris.light.accent;
+  assert.equal(pickTheme({}, inst).accent, '#123456'); assert.equal(pickTheme({ palette: 'Verdigris' }, inst).accent, own);
+  assert.equal(pickTheme({ palette: 'verdigris', accent: '#654321' }, inst).accent, '#654321');
+  const d = compose('---\ntemplate: quiet\npalette: lajolla\n---\n## A\n> - b\n', files(), { path: 't.md' }); assert.match(d.problems.map((x) => x.text).join(), /no palette "lajolla".*verdigris/);
 });
 test('words are counted without markup', () => assert.equal(wordCount(['Hello **big** world [@x2020].', '- 5 m']), 5));
 
@@ -220,11 +228,11 @@ test('backgrounds: one slide, from here on, builds, whole talk', () => {
   assert.match(one('# A', 0, 'background: camp\n').src, /back: \(fig:/);
   assert.match(one('# A\n/background bleu').problems[0].text, /not a photo in this folder, nor a colour/);
 });
-test('words stay readable on every background, in every template', () => {
-  for (const template of Object.keys(THEMES)) for (const mode of ['light', 'dark']) {
-    const meta = { template, mode }, theme = pickTheme(meta);
+test('words stay readable on every background, in every template and palette', () => {
+  for (const template of Object.keys(THEMES)) for (const palette of LOOKS(template)) for (const mode of ['light', 'dark']) {
+    const meta = { template, mode, palette }, theme = pickTheme(meta);
     for (const b of [...TINTS.flatMap((t) => [t, `dark ${t}`, `light ${t}`]), 'dark', 'light', 'accent', '#888888', '#ffcc00', '#0a2540']) {
-      const l = backgroundLook(meta, null, theme, parseBackground(b)), at = `${template} ${mode} ${b}`;
+      const l = backgroundLook(meta, null, theme, parseBackground(b)), at = `${template} ${palette} ${mode} ${b}`;
       assert.ok(contrast(l.ink, l.bg) >= (b === '#888888' || b === 'accent' ? 4.5 : 6), at + ' ink'); if (b !== '#888888') assert.ok(contrast(l.muted, l.bg) >= 4.5 && contrast(l.accent, l.bg) >= 4.5, at);
     }
   }

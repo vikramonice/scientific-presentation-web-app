@@ -1,4 +1,5 @@
 import { parseBackground } from './parse.js';
+import { PALETTES } from './palettes.js';
 
 // The five templates. Typst receives these values as they are, so the checker,
 // the interface and the slides all share one source for colours and sizes.
@@ -61,7 +62,10 @@ function readable(c, bg, ink) {
   out.onAccent = contrast('#ffffff', out.accent) >= contrast('#111111', out.accent) ? '#ffffff' : '#111111';
   return out;
 }
-export const tintOf = (id, name, mode) => mix(THEMES[id][mode].bg, HUES[name], THEMES[id].tint[mode === 'dark' ? 1 : 0]);
+/** Colours of a template in light and dark, with one of its palettes or its own. */
+export const coloursOf = (id, palette) => PALETTES[id]?.list[palette] ?? THEMES[id];
+const paletteIn = (id, meta) => { const k = String(meta.palette ?? '').toLowerCase().trim(); return PALETTES[id]?.list[k] ? k : null; };
+export const tintOf = (id, name, mode, palette) => mix(coloursOf(id, palette)[mode].bg, HUES[name], THEMES[id].tint[mode === 'dark' ? 1 : 0]);
 /** What a slide with its own background changes in the theme, from parseBackground. A photo gets a veil of `bg` at strength `veil`. */
 export function backgroundLook(meta, inst, theme, b, words = false) {
   const { background, text, muted, ...rest } = meta;
@@ -75,7 +79,7 @@ export function backgroundLook(meta, inst, theme, b, words = false) {
   }
   if (b.color) { bg = b.color; mode = contrast('#ffffff', bg) > contrast('#111111', bg) ? 'dark' : 'light'; }
   else if (b.accent) { bg = as(mode).accent; mode = contrast('#ffffff', bg) > contrast('#111111', bg) ? 'dark' : 'light'; }
-  else bg = b.tint ? tintOf(theme.id, b.tint, mode) : as(mode).bg;
+  else bg = b.tint ? tintOf(theme.id, b.tint, mode, theme.palette) : as(mode).bg;
   const c = as(mode); if (b.tint) c.accent = HUES[b.tint]; // a tinted slide stays within its own colour
   return { ...pick(readable(c, bg)), mode };
 }
@@ -91,8 +95,8 @@ const pick = ({ bg, ink, muted, accent, onAccent, line, hl }) => ({ bg, ink, mut
 
 export const CAPTIONS = { shade: 'White on a soft shadow', plate: 'Framed, caption below', label: 'Small label in the corner', band: 'Large, in a band below', block: 'Bold block of colour', none: 'Words only, white or black to suit the photo', dark: 'On a dark background', light: 'On a light background' };
 /** Paper and inks for words with their own background. */
-export const boxOf = (id, mode) => { const { bg, ink, muted } = THEMES[id][mode]; return { bg, ink, muted }; };
-export const captionLook = (id, captions) => ({ captions, capbox: captions === 'dark' || captions === 'light' ? boxOf(id, captions) : null });
+export const boxOf = (id, mode, palette) => { const { bg, ink, muted } = coloursOf(id, palette)[mode]; return { bg, ink, muted }; };
+export const captionLook = (id, captions, palette) => ({ captions, capbox: captions === 'dark' || captions === 'light' ? boxOf(id, captions, palette) : null });
 /** The same for all other words of a slide on background `on`: the box stays visible on a paper of its own colour. */
 export function wordsLook(meta, inst, mode, on) {
   const { text, muted, background, ...rest } = meta, c = pickTheme({ ...rest, mode }, inst), same = on && contrast(on, c.bg) < 1.2;
@@ -105,14 +109,14 @@ export function pickTheme(meta = {}, inst = null) {
   const id = THEMES[want] ? want : ALIAS[want] ?? 'quiet';
   const base = THEMES[id];
   const mode = ['light', 'dark'].includes(String(meta.mode).toLowerCase()) ? String(meta.mode).toLowerCase() : base.defaultMode;
-  const c = { ...base[mode] };
-  const accent = hex(mode === 'dark' ? meta['accent-dark'] ?? inst?.['accent-dark'] ?? meta.accent ?? inst?.accent : meta.accent ?? inst?.accent);
+  const palette = paletteIn(id, meta), set = coloursOf(id, palette), c = { second: null, card: base[mode].card, ...set[mode] };
+  const accent = hex((mode === 'dark' ? meta['accent-dark'] : null) ?? meta.accent ?? (palette ? null : (mode === 'dark' ? inst?.['accent-dark'] : null) ?? inst?.accent)); // a palette is chosen for this talk, so it goes before the institute
   if (accent) c.accent = accent;
   for (const k of ['ink', 'muted']) { const v = hex(meta[k === 'ink' ? 'text' : k]); if (v) c[k] = v; }
   c.onAccent = contrast('#ffffff', c.accent) >= contrast('#111111', c.accent) ? '#ffffff' : '#111111';
   // marks sit on the figure card, which is white, so they need a colour that shows there
-  c.mark = contrast(c.accent, c.card) >= 3 ? c.accent : base.light.accent;
+  c.mark = contrast(c.accent, c.card) >= 3 ? c.accent : set.light.accent;
   const { light, dark, about, ...rest } = base;
-  const captions = String(meta.captions ?? '').toLowerCase(); if (CAPTIONS[captions]) rest.captions = captions; rest.capbox = captionLook(id, rest.captions).capbox;
-  return { ...rest, id, mode, ...c, known: want in THEMES || want in ALIAS };
+  const captions = String(meta.captions ?? '').toLowerCase(); if (CAPTIONS[captions]) rest.captions = captions; rest.capbox = captionLook(id, rest.captions, palette).capbox;
+  return { ...rest, id, mode, palette, ...c, known: want in THEMES || want in ALIAS, oddPalette: meta.palette && !palette ? String(meta.palette) : null };
 }

@@ -5,6 +5,7 @@ import { buildPages, pageSeconds } from './expand.js';
 import { inline, block, math, str } from './inline.js';
 import { parseBib, shortCite, footCite, fullCite } from './bib.js';
 import { talkTheme, backgroundLook, captionLook, wordsLook, pickTheme, CAPTIONS, contrast } from './themes.js';
+import { PALETTES } from './palettes.js';
 import { inkOver } from './tone.js';
 import { arrange } from './collage.js';
 import { findFigure, figureView, parseFigures, join, dirname, basename, stem } from './figures.js';
@@ -84,6 +85,7 @@ export function compose(text, files, { path = '', version, format, cuts, imgPath
   const inst = institute(meta, texts, path, near);
   const { theme, back: backAll } = talkTheme(meta, inst);
   if (!theme.known) fileProblems.push({ line: 0, level: 'warn', text: `There is no template called "${meta.template}". Use quiet, editorial, field, plain or poster.` });
+  if (theme.oddPalette) fileProblems.push({ line: 0, level: 'warn', text: `The template ${theme.label} has no palette "${theme.oddPalette}". It has: ${Object.keys(PALETTES[theme.id].list).join(', ')}.` });
   const logoList = [meta.logo ?? inst?.logo ?? []].flat(), logoDark = [meta['logo-dark'] ?? inst?.['logo-dark'] ?? []].flat();
   const logosFor = (mode) => memo(`logos:${mode}`, () => (mode === 'dark' && logoDark.length ? logoDark : logoList).flatMap((l) => {
     const f = findFigure(String(l), inst?.dir ?? dirname(path), images, new Map());
@@ -97,7 +99,7 @@ export function compose(text, files, { path = '', version, format, cuts, imgPath
   const main = String(meta.format ?? 'laptop').toLowerCase() === 'phone' ? 'phone' : 'laptop', shown = format ?? main, derived = shown !== main, tall = shown === 'phone';
   const size = tall ? { w: 540, h: 960 } : { w: wide ? 960 : 720, h: 540 };
   if (tall) Object.assign(theme, { pad: Math.min(theme.pad, 38), bodySize: Math.round(theme.bodySize * 1.18), capSize: Math.round(theme.capSize * 1.16), footSize: 16 });
-  const { label, known, ...tt } = theme;
+  const { label, known, palette, oddPalette, ...tt } = theme;
   const T = lit({ ...tt, ...size, logos: bare(logos), 'logo-every': meta['logo-every'] === true, lang: String(meta.lang ?? 'en') });
   const prelude = `#import "/lib.typ": *\n#let t = ${T}\n`;
   const mathLang = String(meta.math ?? 'latex').toLowerCase() === 'typst' ? 'typst' : 'latex';
@@ -200,7 +202,7 @@ export function compose(text, files, { path = '', version, format, cuts, imgPath
       }
     }
     if (words && words !== 'none') a.words = wordsLook(meta, inst, words, a.back ? null : a.look?.bg ?? theme.bg);
-    if (p.captions) a.look = { ...a.look, ...captionLook(theme.id, setting(p.captions, '', Object.keys(CAPTIONS)) ?? pickTheme(meta, inst).captions) };
+    if (p.captions) a.look = { ...a.look, ...captionLook(theme.id, setting(p.captions, '', Object.keys(CAPTIONS)) ?? pickTheme(meta, inst).captions, theme.palette) };
     const capStyle = a.look?.captions ?? theme.captions;
     // photos that run to the edges, over the whole slide or one half of it
     if (photos) {

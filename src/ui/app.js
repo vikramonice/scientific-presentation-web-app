@@ -15,7 +15,8 @@ import { parseFigures, writeFigures, join, dirname, basename, stem } from '../co
 import { slideName } from '../core/expand.js';
 import { TINTS, parseDeck, parseFrontMatter, parseBackground, backgroundText, withCrop } from '../core/parse.js';
 import { toneOf } from '../core/tone.js';
-import { THEMES, CAPTIONS, tintOf } from '../core/themes.js';
+import { THEMES, CAPTIONS, tintOf, coloursOf, pickTheme, contrast } from '../core/themes.js';
+import { PALETTES } from '../core/palettes.js';
 
 const S = {
   store: null, files: [], texts: new Map(), sizes: new Map(), path: null, stamp: undefined, saved: '', dirty: false, version: '', format: null, // null: the shape the talk is made for
@@ -222,8 +223,8 @@ function talkList() {
 }
 const title = (p) => String(parseFrontMatter((S.texts.get(p) ?? '').split('\n')).meta.title ?? stem(p));
 function newTalk() {
-  const name = h('input', { type: 'text', placeholder: 'AGU 2026 talk', required: true }), who = h('input', { type: 'text', placeholder: 'Your name' }); let tpl = 'quiet', made = 'laptop';
-  const pick = h('div.templates'); const show = () => fill(pick, Object.entries(THEMES).map(([k, t]) => swatch(k, t, k === tpl, () => { tpl = k; show(); }))); show();
+  const name = h('input', { type: 'text', placeholder: 'AGU 2026 talk', required: true }), who = h('input', { type: 'text', placeholder: 'Your name' }); let tpl = 'quiet', pal = '', made = 'laptop';
+  const pick = h('div.templates'), colours = h('div.field'); const show = () => (fill(pick, Object.entries(THEMES).map(([k, t]) => swatch(k, t, k === tpl, () => { tpl = k; pal = ''; show(); }))), fill(colours, palettes(tpl, THEMES[tpl].defaultMode, pal, (k) => { pal = k; show(); })), pick); show();
   const shape = h('div.seg'), showShape = () => fill(shape, formatButtons(made, (f) => { made = f; showShape(); }, true)); showShape();
   kv.get('author').then((a) => { if (a) who.value = a; });
   const d = dialog('New talk', h('form.stack', { onsubmit: async (e) => {
@@ -232,10 +233,10 @@ function newTalk() {
     if (!n) return; if (S.texts.has(path) || await S.store.exists(path)) return toast('A talk with this name is already here.');
     kv.set('author', who.value.trim());
     const q = (s) => (/[:#"'\[\]{}]/.test(s) ? JSON.stringify(s) : s);
-    const text = `---\ntitle: ${q(name.value.trim())}\nauthor: ${q(who.value.trim())}\ntemplate: ${tpl}\nmode: ${THEMES[tpl].defaultMode}\nnumbers: total\nprogress: false\nminutes: 12\n${made === 'phone' ? 'format: phone\n' : ''}---\n/title\n\nWhat you say goes here, in plain paragraphs.\n\n---\n## One idea per slide\n> - A line with > in front shows on the slide\n\nType / at the start of a line for figures, big numbers and more.\n`;
+    const text = `---\ntitle: ${q(name.value.trim())}\nauthor: ${q(who.value.trim())}\ntemplate: ${tpl}\n${pal ? `palette: ${pal}\n` : ''}mode: ${THEMES[tpl].defaultMode}\nnumbers: total\nprogress: false\nminutes: 12\n${made === 'phone' ? 'format: phone\n' : ''}---\n/title\n\nWhat you say goes here, in plain paragraphs.\n\n---\n## One idea per slide\n> - A line with > in front shows on the slide\n\nType / at the start of a line for figures, big numbers and more.\n`;
     await S.store.writeText(path, text); if (S.store.kind === 'onedrive') await S.store.list().catch(() => {});
     S.texts.set(path, text); S.files.push({ path, kind: 'text' }); d.close(); openTalk(path);
-  } }, h('label.field', {}, h('span', {}, 'Name of the talk'), name), h('label.field', {}, h('span', {}, 'Speaker'), who), h('div.field', {}, h('span', {}, 'Made for'), shape), h('div.field', {}, h('span', {}, 'Template'), pick), h('div.row.end', {}, h('button.primary', {}, 'Create'))));
+  } }, h('label.field', {}, h('span', {}, 'Name of the talk'), name), h('label.field', {}, h('span', {}, 'Speaker'), who), h('div.field', {}, h('span', {}, 'Made for'), shape), h('div.field', {}, h('span', {}, 'Template'), pick, colours), h('div.row.end', {}, h('button.primary', {}, 'Create'))));
   name.focus();
 }
 const NS = 'http://www.w3.org/2000/svg', ICON = { laptop: 'M5 5.5h14v9.5H5zM2.5 18.5h19', phone: 'M7.5 3h9v18h-9zM11 18.2h2', grid: 'M4 5h7v5.5H4zM13 5h7v5.5h-7zM4 13.5h7V19H4zM13 13.5h7V19h-7z' };
@@ -420,11 +421,26 @@ const talkBtn = h('button.name', { title: 'Open another talk', onclick: () => ta
 const stateEl = h('span.state', { role: 'status' }), timeEl = h('span.clock'), verBtn = h('button.version', { title: 'Short and long versions of this talk' }), styleBtn = h('button', { title: 'Template and colours' }, 'Style'), pdfBtn = h('button.primary', {}, 'PDF');
 pdfBtn.onclick = () => { const main = S.deck?.main ?? 'laptop', other = main === 'phone' ? 'laptop' : 'phone'; menu(pdfBtn, [{ label: 'Slides', note: `For ${main === 'phone' ? 'a phone' : 'a laptop or projector'}, full-size figures`, run: () => exportPdf('slides') }, { label: 'Slides, small file', note: 'Lighter figures, for email', run: () => exportPdf('slides', true) }, { label: `Slides for ${other === 'phone' ? 'a phone' : 'a laptop'}`, note: other === 'phone' ? 'The same talk on tall pages' : 'The same talk on wide pages', run: () => exportPdf('slides', other === 'phone', other) }, '-', { label: 'Notes on your phone', note: 'Slide on top, what you say below in large type', run: () => exportPdf('pocket', true) }, { label: 'Handout', note: 'Slides with your notes, A4', run: () => exportPdf('handout', true) }]); };
 verBtn.onclick = () => menu(verBtn, [{ label: 'All slides', run: () => { S.version = ''; send(); } }, ...(S.deck?.tags ?? []).map((t) => ({ label: t, note: `Slides without a tag, and those tagged ${t}`, run: () => { S.version = t; send(); } }))]);
+/** The template's own colours and its palettes, each as a small slide. */
+const palettes = (id, mode, now, pick) => [h('div.palettes', { role: 'group', 'aria-label': 'Palette' }, [['', { ...THEMES[id], label: 'Original' }], ...Object.entries(PALETTES[id].list)].map(([k, p]) => {
+  const c = p[mode], t = THEMES[id], on = (now ?? '') === k, full = t.solid.includes('title') || t.solid.includes('section');
+  return h('button.pal' + (on ? '.on' : ''), { type: 'button', 'aria-pressed': String(on), title: p.label, onclick: () => pick(k) }, h('span.card', { style: `background:${c.bg};color:${full ? contrast('#ffffff', c.accent) >= contrast('#111111', c.accent) ? '#fff' : '#111' : c.accent};font-family:'${t.head}';font-weight:${t.headWeight};${full ? `box-shadow:inset 0 -32px ${c.accent}` : ''}` }, 'Ice', !full && h('i', { style: `background:${c.accent}` }), h('i', { style: `background:${c.second ?? c.muted}` })), h('small', {}, p.label));
+})), h('p.dimmed.from', {}, `After ${PALETTES[id].from}. Made darker or lighter where needed, so that words stay readable.`)];
+/** Changes show on the slides at once, so the dialog stays open and stands to the side on a wide window. */
 styleBtn.onclick = () => {
-  const now = S.deck?.theme, box = h('div.templates'), d = dialog('Style', [box, h('div.row', {}, h('span', {}, 'Colours'), h('div.seg', {}, ['light', 'dark'].map((m) => h('button' + (now?.mode === m ? '.on' : ''), { onclick: () => { editor.setMeta('mode', m); d.close(); } }, m === 'light' ? 'Light' : 'Dark'))), h('span.gap'), h('button', { onclick: () => { d.close(); pickBackground(preview.focus, 'talk'); } }, 'Background')), h('div.row', {}, h('span', {}, 'Made for'), h('div.seg', {}, formatButtons(S.deck?.main ?? 'laptop', (f) => { S.format = null; if (f === 'phone') editor.setMeta('format', f); else editor.dropMeta('format'); d.close(); }, true))),
-    h('div.two', {}, h('label.field', {}, h('span', {}, 'Behind the words'), h('select', { onchange: (e) => { if (e.target.value) editor.setMeta('text', e.target.value); else editor.dropMeta('text'); d.close(); } }, [['', 'As the template: nothing'], ['dark', 'A dark background'], ['light', 'A light background'], ['none', 'Words only, also on photos']].map(([k, l]) => h('option', { value: k, selected: k === (parseFrontMatter(editor.text().split('\n')).meta.text ?? '') }, l)))),
-    h('label.field', {}, h('span', {}, 'Captions on photos'), h('select', { onchange: (e) => { if (e.target.value) editor.setMeta('captions', e.target.value); else editor.dropMeta('captions'); d.close(); } }, h('option', { value: '' }, `As the template: ${CAPTIONS[THEMES[now?.id ?? 'quiet'].captions].toLowerCase()}`), Object.entries(CAPTIONS).map(([k, l]) => h('option', { value: k, selected: k === parseFrontMatter(editor.text().split('\n')).meta.captions }, l))))), h('p.dimmed', {}, 'Institute names, colours and logos come from institutes.yml in your folder. Then write "institute: name" at the top of the talk.')]);
-  fill(box, Object.entries(THEMES).map(([k, t]) => swatch(k, t, now?.id === k, () => { editor.setMeta('template', k); editor.setMeta('mode', t.defaultMode); d.close(); })));
+  const settings = () => parseFrontMatter(editor.text().split('\n')).meta, body = h('div.stack');
+  const set = (k, v) => { if (v) editor.setMeta(k, v); else editor.dropMeta(k); draw(); };
+  const draw = () => {
+    const m = settings(), now = pickTheme(m), choice = (label, key, list) => h('label.field', {}, h('span', {}, label), h('select', { onchange: (e) => set(key, e.target.value) }, list.map(([k, l]) => h('option', { value: k, selected: k === (m[key] ?? '') }, l))));
+    fill(body, h('div.templates', {}, Object.entries(THEMES).map(([k, t]) => swatch(k, t, now.id === k, () => { if (k !== now.id) { editor.dropMeta('palette'); editor.setMeta('template', k); editor.setMeta('mode', t.defaultMode); } draw(); }))),
+      h('div.field', {}, h('span', {}, `Palettes of ${THEMES[now.id].label}`), palettes(now.id, now.mode, now.palette, (k) => set('palette', k)), (m.accent || m['accent-dark']) && h('p.dimmed', {}, 'This talk also sets its own "accent" at the top, which goes before the palette.')),
+      h('div.row', {}, h('span', {}, 'Colours'), h('div.seg', {}, ['light', 'dark'].map((x) => h('button' + (now.mode === x ? '.on' : ''), { onclick: () => set('mode', x) }, x === 'light' ? 'Light' : 'Dark'))), h('span.gap'), h('button', { onclick: () => { d.close(); pickBackground(preview.focus, 'talk'); } }, 'Background')),
+      h('div.row', {}, h('span', {}, 'Made for'), h('div.seg', {}, formatButtons(S.deck?.main ?? 'laptop', (f) => { S.format = null; if (f === 'phone') editor.setMeta('format', f); else editor.dropMeta('format'); d.close(); }, true))),
+      h('div.two', {}, choice('Behind the words', 'text', [['', 'As the template: nothing'], ['dark', 'A dark background'], ['light', 'A light background'], ['none', 'Words only, also on photos']]),
+        choice('Captions on photos', 'captions', [['', `As the template: ${CAPTIONS[THEMES[now.id].captions].toLowerCase()}`], ...Object.entries(CAPTIONS)])),
+      h('p.dimmed', {}, 'Institute names, colours and logos come from institutes.yml in your folder. Then write "institute: name" at the top of the talk.'));
+  };
+  const d = dialog('Style', [body]); d.classList.add('aside'); draw();
 };
 const helpBtn = btn('Guide', 'Show or hide the writing guide', () => toggleGuide(), '.guider');
 const tabs = Object.fromEntries([['slides', 'Slides'], ['check', 'Check'], ['figures', 'Figures'], ['library', 'Library']].map(([k, l]) => [k, h('button.tab', { role: 'tab', onclick: () => setTab(k) }, l)]));
@@ -485,7 +501,7 @@ function pickBackground(i, scope = paintFor) {
     editor.setCommand('background', what ? `/background ${what}${later ? ' from here' : ''}` : under ? `/background normal${later ? ' from here' : ''}` : '', p.line, p.end);
   };
   const dot = (what, bg, label) => h('button.dot', { type: 'button', title: label, 'aria-label': label, onclick: () => choose(what) }, h('i', { style: `background:${bg}` }), h('small', {}, label));
-  const row = (m) => h('div.dots', {}, dot(m === mode ? '' : m, THEMES[id][m].bg, m === mode ? 'Normal' : m === 'dark' ? 'Dark' : 'Light'), TINTS.map((t) => dot(m === mode ? t : `${m} ${t}`, tintOf(id, t, m), (m === mode ? '' : m === 'dark' ? 'Dark ' : 'Light ') + (m === mode ? t[0].toUpperCase() + t.slice(1) : t))));
+  const row = (m) => h('div.dots', {}, dot(m === mode ? '' : m, coloursOf(id, S.deck.theme.palette)[m].bg, m === mode ? 'Normal' : m === 'dark' ? 'Dark' : 'Light'), TINTS.map((t) => dot(m === mode ? t : `${m} ${t}`, tintOf(id, t, m, S.deck.theme.palette), (m === mode ? '' : m === 'dark' ? 'Dark ' : 'Light ') + (m === mode ? t[0].toUpperCase() + t.slice(1) : t))));
   const any = h('input', { type: 'color', value: '#0a2540', 'aria-label': 'Any colour' });
   const seg = h('div.seg', {}, [p && ['slide', 'This slide'], p && ['later', 'From here on'], ['talk', 'Whole talk']].filter(Boolean).map(([k, l]) => h('button' + (paintFor === k ? '.on' : ''), { type: 'button', 'aria-pressed': String(paintFor === k), onclick: (e) => { paintFor = k; for (const b of seg.children) { b.classList.toggle('on', b === e.currentTarget); b.setAttribute('aria-pressed', String(b === e.currentTarget)); } } }, l)));
   const pics = figures().filter((f) => /\.(jpe?g|webp)$/i.test(f.path));
@@ -497,7 +513,7 @@ const editor = createEditor(editEl, {
   onChange: () => { send(performance.now()); changed(); },
   onCursor: (line, text) => { guide.follow(text); if (!S.deck) return; const i = pageAt(line, S.deck.pages); if (i !== preview.focus) { preview.setFocus(i); typst.postMessage({ t: 'view', focus: i }); } },
   onFiles: (f) => addImages(f).catch((e) => toast(e.message, { level: 'error' })),
-  ctx: () => ({ figures: figures(), bib: S.deck?.bib ?? [], tags: S.deck?.tags ?? [], talks: [...S.texts.keys()].filter((p) => isMd(p) && p !== S.path).map(stem), slidesOf: (n) => { const p = [...S.texts.keys()].find((q) => stem(q).toLowerCase() === n.trim().toLowerCase()); return p ? [...new Set(parseDeck(S.texts.get(p)).slides.map(slideName).filter(Boolean))] : []; } }),
+  ctx: () => ({ figures: figures(), bib: S.deck?.bib ?? [], tags: S.deck?.tags ?? [], template: S.deck?.theme.id ?? 'quiet', talks: [...S.texts.keys()].filter((p) => isMd(p) && p !== S.path).map(stem), slidesOf: (n) => { const p = [...S.texts.keys()].find((q) => stem(q).toLowerCase() === n.trim().toLowerCase()); return p ? [...new Set(parseDeck(S.texts.get(p)).slides.map(slideName).filter(Boolean))] : []; } }),
 });
 const preview = new Preview(slidesEl, { urlOf, onAct: (what, i) => (what === 'paint' ? pickBackground(i) : what === 'crop' ? crop(i) : nextLook(what, i)), onPick: (i) => { const p = S.deck.pages[i]; preview.setFocus(i, false); const f = preview.focus; editor.goto(p.line, matchMedia('(min-width: 800px)').matches); preview.setFocus(f, false); }, onView: (v) => typst.postMessage({ t: 'view', visible: v.slice(0, 12) }) });
 S.editor = editor; S.preview = preview; S.openStore = openStore; S.exportPdf = exportPdf; S.issues = () => issues; S.save = save;

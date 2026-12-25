@@ -292,3 +292,17 @@ test('laptop and phone: two icons, one text, and a talk made for the phone', asy
   assert.deepEqual(await p.evaluate(() => [sastrugi.deck.main, sastrugi.deck.size.h]), ['phone', 960]);
   fine(p); await p.context().close();
 });
+
+test('palettes: picked per template, shown at once, in a new talk too', async () => {
+  const p = await example(); const theme = () => p.evaluate(() => { const t = sastrugi.deck.theme; return [t.id, t.palette, t.bg]; });
+  await p.getByRole('button', { name: 'Style', exact: true }).click(); const box = p.locator('dialog'); assert.equal(await box.locator('.pal').count(), 7);
+  await box.locator('.swatch', { hasText: 'Poster' }).click(); await box.locator('.pal', { hasText: 'Pansy' }).click(); await settled(p);
+  const [id, pal, bg] = await theme(); assert.deepEqual([id, pal], ['poster', 'pansy']); assert.match(await p.evaluate(() => sastrugi.editor.text()), /^palette: pansy$/m); assert.equal(await box.locator('.pal.on').textContent(), 'IcePansy purple, olive ochre');
+  await box.getByRole('button', { name: 'Dark', exact: true }).click(); await settled(p); assert.notEqual((await theme())[2], bg);
+  await box.locator('.swatch', { hasText: 'Field' }).click(); await settled(p); assert.deepEqual((await theme()).slice(0, 2), ['field', null]); assert.doesNotMatch(await p.evaluate(() => sastrugi.editor.text()), /^palette:/m);
+  await box.locator('.pal', { hasText: 'Lajolla' }).click(); await box.locator('.pal', { hasText: 'Original' }).click(); await settled(p); assert.equal((await theme())[1], null); await p.keyboard.press('Escape');
+  await p.locator('.name').click(); await p.getByRole('button', { name: 'New talk' }).click(); await p.getByLabel('Name of the talk').fill('Old rocks');
+  await p.locator('dialog .swatch', { hasText: 'Editorial' }).click(); await p.locator('dialog .pal', { hasText: 'Devonian' }).click(); await p.getByRole('button', { name: 'Create' }).click();
+  await p.waitForFunction(() => sastrugi.deck?.theme.palette === 'devonian'); await settled(p); assert.equal((await theme())[0], 'editorial');
+  fine(p); await p.context().close();
+});

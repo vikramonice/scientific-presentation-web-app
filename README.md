@@ -25,6 +25,7 @@ npm run build      # the finished app, in dist/
 ---
 title: A deep trough
 template: quiet        # quiet, editorial, field, plain, poster
+palette: verdigris     # optional, one of the template's six
 mode: light            # light or dark
 numbers: total         # total (7 / 24), plain (7) or off
 progress: true
@@ -85,6 +86,18 @@ Type `/` at the start of a line for the commands:
 Positions are percent of the whole figure, from the top left. `b:50,50` means the middle of panel b. You can also draw all of this with the mouse: open a figure in the Figures tab.
 
 Each template sets photo captions in its own way: Quiet in white on a soft shadow, Editorial in italics below a framed picture, Field as a small label, Plain talk large in a band below, Poster-style on a block of colour. `captions: shade`, `plate`, `label`, `band` or `block` at the top of a talk chooses another one. On a tinted background, text and accent colours adjust until they can be read.
+
+Each template has six palettes besides its own colours, in light and dark. Pick one under **Style**, or write `palette: name` at the top. A palette sets the accent, a second colour, the highlighter and the paper. They start from published colours:
+
+| Template | Palettes | After |
+| --- | --- | --- |
+| Quiet | china, verdigris, arterial, sap, imperial, orpiment | [Werner's Nomenclature of Colours](https://www.c82.net/werner) by Patrick Syme, the naturalist's colour book that Darwin used on the Beagle |
+| Editorial | cambrian, ordovician, devonian, triassic, jurassic, proterozoic | The colours of the [geological time chart](https://stratigraphy.org/chart), set by the Commission for the Geological Map of the World |
+| Field | batlow, lajolla, hawaii, imola, acton, oslo | [Scientific colour maps](https://www.fabiocrameri.ch/colourmaps/) by Fabio Crameri |
+| Plain talk | indigo, teal, wine, green, orange, purple | [Colour schemes](https://personal.sron.nl/~pault/) by Paul Tol, made with colour-blind readers in mind |
+| Poster-style | lyons, pansy, benzol, dusky, violet, russet | [Colour combinations](https://en.wikipedia.org/wiki/Sanzo_Wada) by Sanzo Wada, 1933 and 1934 |
+
+Colours are made darker or lighter where words need it; the hue stays. `node tools/build-palettes.mjs` makes them. An `accent: "#1c4286"` at the top of a talk goes before the palette, and the palette goes before the institute's colour.
 
 The slide you are on has small buttons below it: **A** for the words and **A** for the captions (each tap takes the next background), **Crop** when there is a picture, and **Background**. They only write the lines above into your text. A crop never touches the photo file, and what you crop away is left out of the PDF.
 

@@ -7,6 +7,7 @@ import { autocompletion, completionKeymap, acceptCompletion, startCompletion } f
 import { search, searchKeymap } from '@codemirror/search';
 import { DIRECTIVES, TINTS, isCommand } from '../core/parse.js';
 import { THEMES } from '../core/themes.js';
+import { PALETTES } from '../core/palettes.js';
 
 const cls = (n) => Decoration.line({ class: 'l-' + n });
 const L = Object.fromEntries(['meta', 'sep', 'h1', 'h2', 'show', 'cmd', 'off', 'note'].map((n) => [n, cls(n)]));
@@ -96,6 +97,7 @@ function completions(ctx) {
     if (/^\/tags\s+/i.test(before)) return { from: word(/\S*/).from, options: ctx().tags.map((x) => opt(x, 'version')) };
     if (/^-{3,}\s+\S*$/.test(before)) return { from: word(/\S*/).from, options: [opt('again', 'repeat the slide before'), opt('build', 'repeat it with the change below'), opt('backup', 'from here on: backup slides, no numbers')] };
     if (/^template:\s*\S*$/.test(before)) return { from: word(/\S*/).from, options: Object.entries(THEMES).map(([k, t]) => opt(k, t.label)) };
+    if (/^palette:\s*\S*$/.test(before)) return { from: word(/\S*/).from, options: Object.entries(PALETTES[ctx().template]?.list ?? {}).map(([k, p]) => opt(k, p.label)) };
     if (/^mode:\s*\S*$/.test(before)) return { from: word(/\S*/).from, options: [opt('light'), opt('dark')] };
     return null;
   };

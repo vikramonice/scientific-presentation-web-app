@@ -542,7 +542,7 @@
               let first = if left.parts.any(p => p.k == "fig") and not right.parts.any(p => p.k == "fig") { ch - gap - need(right) } else { need(left) }
               if i == 0 { (y, first) } else { (y + first + gap, ch - first - gap) }
             }
-            if has-head { at(x, y, block(width: cw, inset: (top: 13pt), stroke: (top: 3pt + if i == 0 { t.muted } else { t.accent }), text(size: 22pt, weight: t.boldWeight, fill: if i == 0 { t.ink } else { t.accent }, c.head))) }
+            if has-head { at(x, y, block(width: cw, inset: (top: 13pt), stroke: (top: 3pt + if i == 0 { if t.second != none { t.second } else { t.muted } } else { t.accent }), text(size: 22pt, weight: t.boldWeight, fill: if i == 0 { t.ink } else { t.accent }, c.head))) }
             let dy = if has-head { 56pt } else { 0pt }
             if c.parts.len() > 0 { at(x, y + dy, area(t, c.parts, cw, ch - dy, size: t.bodySize * 0.92pt)) }
           }
